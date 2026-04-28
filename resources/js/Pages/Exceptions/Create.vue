@@ -1,0 +1,318 @@
+<template>
+  <AuthenticatedLayout>
+    <template #header>
+      <div class="breadcrumb">
+        <Link :href="route('exceptions.index')">Exceptions</Link>
+        <span class="breadcrumb-sep">/</span>
+        <span>New Exception Request</span>
+      </div>
+    </template>
+
+    <div class="wizard-container">
+      <!-- Step progress indicator -->
+      <div class="wizard-steps">
+        <div
+          v-for="(label, idx) in stepLabels"
+          :key="idx"
+          class="wizard-step-indicator"
+          :class="{
+            'step-active':    currentStep === idx,
+            'step-completed': currentStep > idx,
+            'step-pending':   currentStep < idx,
+          }"
+        >
+          <div class="step-dot">{{ currentStep > idx ? '✓' : idx + 1 }}</div>
+          <span class="step-label">{{ label }}</span>
+        </div>
+      </div>
+
+      <form @submit.prevent="handleSubmit" class="wizard-form">
+        <!-- ---------------------------------------------------------------- -->
+        <!-- STEP 0: Type & Asset                                             -->
+        <!-- ---------------------------------------------------------------- -->
+        <div v-if="currentStep === 0" class="wizard-panel">
+          <h2 class="wizard-panel-title">Exception Type & Target Asset</h2>
+          <div class="form-group">
+            <label class="form-label">Exception Type <span class="required">*</span></label>
+            <div class="type-grid">
+              <button
+                v-for="(label, key) in types"
+                :key="key"
+                type="button"
+                class="type-card"
+                :class="{ 'type-card-selected': form.type === key, 'type-card-glass': key === 'break_glass' }"
+                @click="form.type = key"
+              >
+                <span class="type-icon">{{ typeIcon(key) }}</span>
+                <span class="type-label">{{ label }}</span>
+                <span v-if="key === 'break_glass'" class="type-warning">Immediate auto-approval · Post-hoc review required within 24h</span>
+              </button>
+            </div>
+            <div v-if="errors.type" class="field-error">{{ errors.type }}</div>
+          </div>
+
+          <div class="form-group" v-if="form.type">
+            <label class="form-label">Target Asset</label>
+            <select v-model="form.asset_target_id" class="form-select">
+              <option value="">Select asset (optional)</option>
+              <option v-for="asset in assets" :key="asset.id" :value="asset.id">
+                {{ asset.name }} ({{ asset.type }} · {{ asset.environment }})
+              </option>
+            </select>
+          </div>
+
+          <div class="form-group" v-if="form.type === 'vendor_access'">
+            <label class="form-label">Vendor <span class="required">*</span></label>
+            <select v-model="form.vendor_id" class="form-select">
+              <option value="">Select vendor...</option>
+              <option v-for="vendor in vendors" :key="vendor.id" :value="vendor.id">{{ vendor.name }}</option>
+            </select>
+          </div>
+
+          <!-- Break-glass warning banner -->
+          <div v-if="form.type === 'break_glass'" class="warning-banner">
+            <strong>⚡ Break-Glass Activation</strong>
+            <p>This exception will be auto-approved immediately. A Security Reviewer must review it within 24 hours. Negative review results in retroactive revocation with audit evidence.</p>
+          </div>
+        </div>
+
+        <!-- ---------------------------------------------------------------- -->
+        <!-- STEP 1: Justification & Dates                                   -->
+        <!-- ---------------------------------------------------------------- -->
+        <div v-if="currentStep === 1" class="wizard-panel">
+          <h2 class="wizard-panel-title">Justification & Duration</h2>
+          <div class="form-group">
+            <label class="form-label">Title <span class="required">*</span></label>
+            <input v-model="form.title" type="text" class="form-input" placeholder="Brief, descriptive title..." maxlength="255" />
+            <div v-if="errors.title" class="field-error">{{ errors.title }}</div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">
+              Business Justification <span class="required">*</span>
+              <span class="field-hint">Minimum 50 characters. Explain the business need, not just the technical request.</span>
+            </label>
+            <textarea v-model="form.business_justification" rows="5" class="form-textarea" placeholder="Explain the business need and impact of not granting this exception..." minlength="50"></textarea>
+            <div class="char-count" :class="{ 'char-count-ok': form.business_justification.length >= 50 }">
+              {{ form.business_justification.length }} / 50 min
+            </div>
+            <div v-if="errors.business_justification" class="field-error">{{ errors.business_justification }}</div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Technical Justification</label>
+            <textarea v-model="form.technical_justification" rows="3" class="form-textarea" placeholder="Technical details, constraints, alternatives considered..."></textarea>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label">Start Date <span class="required">*</span></label>
+              <input v-model="form.date_start" type="date" class="form-input" :min="today" />
+              <div v-if="errors.date_start" class="field-error">{{ errors.date_start }}</div>
+            </div>
+            <div class="form-group">
+              <label class="form-label">End Date <span class="required">*</span>
+                <span v-if="form.type === 'shadow_it'" class="field-hint text-warning">Max 90 days for Shadow IT</span>
+              </label>
+              <input v-model="form.date_end" type="date" class="form-input" :min="form.date_start || today" :max="maxDateEnd" />
+              <div v-if="errors.date_end" class="field-error">{{ errors.date_end }}</div>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Environment <span class="required">*</span></label>
+            <div class="radio-group">
+              <label v-for="(label, val) in envOptions" :key="val" class="radio-option" :class="{ 'radio-selected': form.environment === val }">
+                <input type="radio" v-model="form.environment" :value="val" class="sr-only" />
+                {{ label }}
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <!-- ---------------------------------------------------------------- -->
+        <!-- STEP 2: Risk & Mitigations                                       -->
+        <!-- ---------------------------------------------------------------- -->
+        <div v-if="currentStep === 2" class="wizard-panel">
+          <h2 class="wizard-panel-title">Risk & Compensating Controls</h2>
+
+          <div class="risk-preview-card">
+            <div class="risk-preview-label">Estimated Risk Score (calculated automatically on submission)</div>
+            <div class="risk-preview-factors">
+              <div class="risk-factor">Type: <strong>{{ typeRiskScore }}/25</strong></div>
+              <div class="risk-factor">Environment: <strong>{{ envRiskScore }}/25</strong></div>
+              <div class="risk-factor">Duration: <strong>{{ durationRiskScore }}/15</strong></div>
+              <div class="risk-factor">Vendor: <strong>{{ form.vendor_id ? 10 : 0 }}/10</strong></div>
+            </div>
+            <div class="risk-preview-total">
+              Estimated total: ~{{ estimatedScore }} / 100 →
+              <RiskBadge :level="estimatedLevel" />
+            </div>
+          </div>
+
+          <div class="form-group" v-if="needsControls">
+            <div class="controls-required-notice">
+              ⚠ Risk level <strong>{{ estimatedLevel.toUpperCase() }}</strong> requires at least one verified compensating control before approval.
+            </div>
+            <label class="form-label">Compensating Controls</label>
+            <div v-for="(ctrl, idx) in form.compensating_controls" :key="idx" class="control-form-row">
+              <select v-model="ctrl.type" class="form-select sm">
+                <option value="">Type...</option>
+                <option value="monitoring">Monitoring</option>
+                <option value="network_segmentation">Network Segmentation</option>
+                <option value="mfa_alternative">MFA Alternative</option>
+                <option value="audit_logging">Audit Logging</option>
+                <option value="access_restriction">Access Restriction</option>
+                <option value="other">Other</option>
+              </select>
+              <input v-model="ctrl.description" type="text" class="form-input" placeholder="Describe the control..." />
+              <button type="button" @click="removeControl(idx)" class="btn btn-xs btn-ghost">✕</button>
+            </div>
+            <button type="button" @click="addControl" class="btn btn-ghost btn-sm">+ Add Control</button>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Business Unit</label>
+            <select v-model="form.business_unit_id" class="form-select">
+              <option value="">Select business unit...</option>
+              <option v-for="bu in businessUnits" :key="bu.id" :value="bu.id">{{ bu.name }}</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- ---------------------------------------------------------------- -->
+        <!-- STEP 3: Review                                                   -->
+        <!-- ---------------------------------------------------------------- -->
+        <div v-if="currentStep === 3" class="wizard-panel">
+          <h2 class="wizard-panel-title">Review & Submit</h2>
+
+          <div class="review-grid">
+            <div class="review-field">
+              <span class="review-label">Type</span>
+              <span class="review-value">{{ types[form.type] }}</span>
+            </div>
+            <div class="review-field">
+              <span class="review-label">Title</span>
+              <span class="review-value">{{ form.title }}</span>
+            </div>
+            <div class="review-field">
+              <span class="review-label">Environment</span>
+              <span class="review-value">{{ envOptions[form.environment] }}</span>
+            </div>
+            <div class="review-field">
+              <span class="review-label">Duration</span>
+              <span class="review-value">{{ form.date_start }} → {{ form.date_end }}</span>
+            </div>
+            <div class="review-field review-field-full">
+              <span class="review-label">Business Justification</span>
+              <span class="review-value">{{ form.business_justification }}</span>
+            </div>
+          </div>
+
+          <div v-if="form.type === 'break_glass'" class="warning-banner mt-4">
+            <strong>⚡ You are about to activate Break-Glass access.</strong>
+            <p>This will be logged, flagged, and reviewed by Security within 24 hours. Misuse will result in retroactive revocation.</p>
+          </div>
+        </div>
+
+        <!-- Navigation -->
+        <div class="wizard-nav">
+          <button type="button" v-if="currentStep > 0" @click="currentStep--" class="btn btn-ghost">← Back</button>
+          <div class="wizard-nav-right">
+            <button type="button" v-if="currentStep < stepLabels.length - 1" @click="nextStep" class="btn btn-primary">
+              Next →
+            </button>
+            <button v-else type="submit" class="btn btn-primary" :class="{ 'btn-glass': form.type === 'break_glass' }">
+              {{ form.type === 'break_glass' ? '⚡ Activate Break-Glass' : 'Submit Exception Request' }}
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </AuthenticatedLayout>
+</template>
+
+<script setup>
+import { ref, computed } from 'vue'
+import { Link, useForm } from '@inertiajs/vue3'
+import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue'
+import RiskBadge from '@/Components/RiskBadge.vue'
+
+const props = defineProps({
+  assets:        { type: Array, default: () => [] },
+  vendors:       { type: Array, default: () => [] },
+  businessUnits: { type: Array, default: () => [] },
+  types:         { type: Object, required: true },
+})
+
+const currentStep = ref(0)
+const stepLabels  = ['Type & Asset', 'Justification & Dates', 'Risk & Controls', 'Review']
+
+const today = new Date().toISOString().split('T')[0]
+
+const form = useForm({
+  type:                    '',
+  title:                   '',
+  business_justification:  '',
+  technical_justification: '',
+  asset_target_id:         '',
+  vendor_id:               '',
+  date_start:              today,
+  date_end:                '',
+  environment:             'prod',
+  business_unit_id:        '',
+  compensating_controls:   [],
+})
+
+const errors = computed(() => form.errors)
+
+const envOptions = { prod: 'Production', pre: 'Pre-production', qa: 'QA', dev: 'Development' }
+
+const maxDateEnd = computed(() => {
+  if (form.type === 'shadow_it') {
+    const d = new Date(form.date_start || today)
+    d.setDate(d.getDate() + 90)
+    return d.toISOString().split('T')[0]
+  }
+  return null
+})
+
+// Estimated risk scores
+const typeScores = { break_glass: 25, access_elevation: 20, sod_exception: 20, vendor_access: 15, mfa_exception: 15, shadow_it: 10, legacy_system: 5 }
+const typeRiskScore = computed(() => typeScores[form.type] ?? 5)
+const envRiskScore  = computed(() => ({ prod: 25, pre: 15, qa: 5, dev: 0 }[form.environment] ?? 10))
+const durationRiskScore = computed(() => {
+  if (!form.date_start || !form.date_end) return 0
+  const days = Math.ceil((new Date(form.date_end) - new Date(form.date_start)) / 86400000)
+  return days > 90 ? 15 : days > 30 ? 10 : days > 7 ? 5 : 0
+})
+const estimatedScore = computed(() => typeRiskScore.value + envRiskScore.value + durationRiskScore.value + (form.vendor_id ? 10 : 0))
+const estimatedLevel  = computed(() => {
+  const s = estimatedScore.value
+  return s <= 25 ? 'low' : s <= 50 ? 'medium' : s <= 75 ? 'high' : 'critical'
+})
+const needsControls = computed(() => ['high', 'critical'].includes(estimatedLevel.value))
+
+const typeIcon = (type) => ({ access_elevation: '🔑', mfa_exception: '📵', vendor_access: '🏢', break_glass: '⚡', sod_exception: '⚖', shadow_it: '💡', legacy_system: '🖥' }[type] ?? '📋')
+
+const addControl    = () => form.compensating_controls.push({ type: '', description: '' })
+const removeControl = (idx) => form.compensating_controls.splice(idx, 1)
+
+const nextStep = () => {
+  if (validateStep()) currentStep.value++
+}
+
+const validateStep = () => {
+  if (currentStep.value === 0 && !form.type) { alert('Please select an exception type.'); return false }
+  if (currentStep.value === 1) {
+    if (!form.title || form.title.length < 5) { alert('Title is required.'); return false }
+    if (form.business_justification.length < 50) { alert('Business justification must be at least 50 characters.'); return false }
+    if (!form.date_end) { alert('End date is required.'); return false }
+  }
+  return true
+}
+
+const handleSubmit = () => {
+  form.post(route('exceptions.store'))
+}
+</script>
