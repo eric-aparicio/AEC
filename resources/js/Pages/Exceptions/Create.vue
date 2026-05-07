@@ -219,11 +219,12 @@
         <div class="wizard-nav">
           <button type="button" v-if="currentStep > 0" @click="currentStep--" class="btn btn-ghost">← Back</button>
           <div class="wizard-nav-right">
+            <div v-if="stepError" class="field-error">{{ stepError }}</div>
             <button type="button" v-if="currentStep < stepLabels.length - 1" @click="nextStep" class="btn btn-primary">
               Next →
             </button>
-            <button v-else type="submit" class="btn btn-primary" :class="{ 'btn-glass': form.type === 'break_glass' }">
-              {{ form.type === 'break_glass' ? '⚡ Activate Break-Glass' : 'Submit Exception Request' }}
+            <button v-else type="submit" class="btn btn-primary" :class="{ 'btn-glass': form.type === 'break_glass' }" :disabled="form.processing">
+              {{ form.processing ? 'Submitting…' : (form.type === 'break_glass' ? '⚡ Activate Break-Glass' : 'Submit Exception Request') }}
             </button>
           </div>
         </div>
@@ -247,6 +248,7 @@ const props = defineProps({
 
 const currentStep = ref(0)
 const stepLabels  = ['Type & Asset', 'Justification & Dates', 'Risk & Controls', 'Review']
+const stepError   = ref('')
 
 const today = new Date().toISOString().split('T')[0]
 
@@ -303,11 +305,24 @@ const nextStep = () => {
 }
 
 const validateStep = () => {
-  if (currentStep.value === 0 && !form.type) { alert('Please select an exception type.'); return false }
+  stepError.value = ''
+  if (currentStep.value === 0 && !form.type) {
+    stepError.value = 'Please select an exception type.'
+    return false
+  }
   if (currentStep.value === 1) {
-    if (!form.title || form.title.length < 5) { alert('Title is required.'); return false }
-    if (form.business_justification.length < 50) { alert('Business justification must be at least 50 characters.'); return false }
-    if (!form.date_end) { alert('End date is required.'); return false }
+    if (!form.title || form.title.length < 5) {
+      stepError.value = 'Title must be at least 5 characters.'
+      return false
+    }
+    if (form.business_justification.length < 50) {
+      stepError.value = 'Business justification must be at least 50 characters.'
+      return false
+    }
+    if (!form.date_end) {
+      stepError.value = 'End date is required.'
+      return false
+    }
   }
   return true
 }

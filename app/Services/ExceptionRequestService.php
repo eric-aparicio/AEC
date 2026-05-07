@@ -82,7 +82,7 @@ class ExceptionRequestService
     public function submit(ExceptionRequest $exception, User $actor): ExceptionRequest
     {
         $this->assertTransition($exception, ExceptionRequest::STATE_SUBMITTED);
-        $this->assertActor($exception, $actor, [ExceptionRequest::STATE_DRAFT]);
+        $this->assertActor($exception, $actor);
 
         // Break-glass: bypass standard flow, auto-approve and skip to Approved
         if ($exception->is_break_glass) {
@@ -269,7 +269,7 @@ class ExceptionRequestService
         }
     }
 
-    protected function assertActor(ExceptionRequest $exception, User $actor, array $allowedStates): void
+    protected function assertActor(ExceptionRequest $exception, User $actor): void
     {
         // Requester can only act on their own requests
         if ($actor->isRequester() && $exception->requester_id !== $actor->id) {

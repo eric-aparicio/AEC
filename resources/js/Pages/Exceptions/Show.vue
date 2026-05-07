@@ -8,19 +8,24 @@
       </div>
       <div class="topbar-actions">
         <!-- Context actions based on state -->
-        <form v-if="exception.state === 'draft'" :action="route('exceptions.submit', exception.id)" method="POST">
-          <input type="hidden" name="_token" :value="csrfToken" />
-          <button type="submit" class="btn btn-primary">Submit for Approval</button>
-        </form>
+        <button
+          v-if="exception.state === 'draft'"
+          @click="submitForApproval"
+          class="btn btn-primary"
+          :disabled="submitForm.processing"
+        >
+          {{ submitForm.processing ? 'Submitting…' : 'Submit for Approval' }}
+        </button>
         <button
           v-if="canRevoke"
           @click="showRevokeModal = true"
           class="btn btn-danger"
         >Revoke</button>
-        <form v-if="exception.state === 'pending_closure'" :action="route('exceptions.close', exception.id)" method="POST">
-          <input type="hidden" name="_token" :value="csrfToken" />
-          <button type="submit" class="btn btn-secondary">Close Exception</button>
-        </form>
+        <button
+          v-if="exception.state === 'pending_closure'"
+          @click="showCloseModal = true"
+          class="btn btn-secondary"
+        >Close Exception</button>
       </div>
     </template>
 
@@ -121,9 +126,9 @@
                 <div v-if="step.comment" class="step-comment">"{{ step.comment }}"</div>
                 <!-- Decision actions for pending steps -->
                 <div v-if="step.state === 'pending' && isMyStep(step)" class="step-actions">
-                  <button @click="approveStep(step.id)" class="btn btn-xs btn-approve">Approve</button>
-                  <button @click="openRejectModal(step.id)" class="btn btn-xs btn-reject">Reject</button>
-                  <button @click="openDelegateModal(step.id)" class="btn btn-xs btn-ghost">Delegate</button>
+                  <button @click="openApproveModal(step)" class="btn btn-xs btn-approve">✓ Approve</button>
+                  <button @click="openRejectModal(step)" class="btn btn-xs btn-reject">✗ Reject</button>
+                  <button @click="openDelegateModal(step)" class="btn btn-xs btn-ghost">→ Delegate</button>
                 </div>
               </div>
             </div>
@@ -153,15 +158,89 @@
     <!-- Revoke modal -->
     <Modal :show="showRevokeModal" @close="showRevokeModal = false">
       <template #title>Revoke Exception</template>
-      <form :action="route('exceptions.revoke', exception.id)" method="POST">
-        <input type="hidden" name="_token" :value="csrfToken" />
+      <form @submit.prevent="submitRevoke">
         <div class="form-group">
           <label class="form-label">Revocation Reason <span class="required">*</span></label>
-          <textarea name="reason" rows="4" class="form-textarea" placeholder="Minimum 20 characters..." required minlength="20"></textarea>
+          <textarea v-model="revokeForm.reason" rows="4" class="form-textarea" placeholder="Minimum 20 characters..." />
+          <div v-if="revokeForm.errors.reason" class="field-error">{{ revokeForm.errors.reason }}</div>
         </div>
         <div class="modal-actions">
           <button type="button" @click="showRevokeModal = false" class="btn btn-ghost">Cancel</button>
-          <button type="submit" class="btn btn-danger">Confirm Revocation</button>
+          <button type="submit" class="btn btn-danger" :disabled="revokeForm.processing">
+            {{ revokeForm.processing ? 'Revoking…' : 'Confirm Revocation' }}
+          </button>
+        </div>
+      </form>
+    </Modal>
+
+    <!-- Close modal -->
+    <Modal :show="showCloseModal" @close="showCloseModal = false">
+      <template #title>Close Exception</template>
+      <form @submit.prevent="submitClose">
+        <div class="form-group">
+          <label class="form-label">
+            Closure Evidence
+            <span v-if="requiresEvidence" class="required">*</span>
+            <span v-else class="field-hint">(optional for Low/Medium risk)</span>
+          </label>
+          <textarea v-model="closeForm.closure_evidence" rows="4" class="form-textarea" placeholder="Describe how the exception has been remediated or is no longer needed..." />
+          <div v-if="closeForm.errors.closure_evidence" class="field-error">{{ closeForm.errors.closure_evidence }}</div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" @click="showCloseModal = false" class="btn btn-ghost">Cancel</button>
+          <button type="submit" class="btn btn-primary" :disabled="closeForm.processing">
+            {{ closeForm.processing ? 'Closing…' : 'Confirm Closure' }}
+          </button>
+        </div>
+      </form>
+    </Modal>
+
+    <!-- Step: Approve confirmation -->
+    <Modal :show="showApproveModal" @close="showApproveModal = false">
+      <template #title>✓ Approve Step</template>
+      <form @submit.prevent="submitApprove">
+        <div class="form-group">
+          <label class="form-label">Comment <span class="field-hint">(optional)</span></label>
+          <textarea v-model="stepDecideForm.comment" rows="3" class="form-textarea" placeholder="Any notes for the requester..." />
+        </div>
+        <div class="modal-actions">
+          <button type="button" @click="showApproveModal = false" class="btn btn-ghost">Cancel</button>
+          <button type="submit" class="btn btn-approve" :disabled="stepDecideForm.processing">✓ Confirm Approval</button>
+        </div>
+      </form>
+    </Modal>
+
+    <!-- Step: Reject modal -->
+    <Modal :show="showRejectModal" @close="showRejectModal = false">
+      <template #title>✗ Reject Step</template>
+      <form @submit.prevent="submitReject">
+        <div class="form-group">
+          <label class="form-label">Rejection Reason <span class="required">*</span></label>
+          <textarea v-model="stepDecideForm.comment" rows="4" class="form-textarea" placeholder="Explain why this exception cannot be approved..." required />
+        </div>
+        <div class="modal-actions">
+          <button type="button" @click="showRejectModal = false" class="btn btn-ghost">Cancel</button>
+          <button type="submit" class="btn btn-reject" :disabled="stepDecideForm.processing">✗ Confirm Rejection</button>
+        </div>
+      </form>
+    </Modal>
+
+    <!-- Step: Delegate modal -->
+    <Modal :show="showDelegateModal" @close="showDelegateModal = false">
+      <template #title>→ Delegate Step</template>
+      <form @submit.prevent="submitDelegate">
+        <div class="form-group">
+          <label class="form-label">Delegate User ID <span class="required">*</span></label>
+          <input v-model="delegateForm.delegate_to" type="text" class="form-input" placeholder="User UUID..." required />
+          <div class="field-hint mt-1">Enter the UUID of the user to delegate to.</div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Comment <span class="field-hint">(optional)</span></label>
+          <textarea v-model="delegateForm.comment" rows="3" class="form-textarea" placeholder="Reason for delegation..." />
+        </div>
+        <div class="modal-actions">
+          <button type="button" @click="showDelegateModal = false" class="btn btn-ghost">Cancel</button>
+          <button type="submit" class="btn btn-primary" :disabled="delegateForm.processing">Delegate</button>
         </div>
       </form>
     </Modal>
@@ -170,7 +249,7 @@
 
 <script setup>
 import { ref, computed } from 'vue'
-import { Link, usePage, router } from '@inertiajs/vue3'
+import { Link, usePage, useForm } from '@inertiajs/vue3'
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue'
 import StateBadge   from '@/Components/StateBadge.vue'
 import RiskBadge    from '@/Components/RiskBadge.vue'
@@ -180,11 +259,80 @@ import { formatDate, formatRelative, expiryClass } from '@/utils/dates.js'
 
 const props = defineProps({ exception: { type: Object, required: true } })
 const page  = usePage()
-const csrfToken      = computed(() => document.querySelector('meta[name="csrf-token"]')?.content)
-const showRevokeModal= ref(false)
-const currentUserId  = computed(() => page.props.auth?.user?.id)
-const userRole       = computed(() => page.props.auth?.user?.role)
 
+const currentUserId = computed(() => page.props.auth?.user?.id)
+const userRole      = computed(() => page.props.auth?.user?.role)
+
+// ── Submit for Approval ──────────────────────────────────────────────────────
+const submitForm = useForm({})
+const submitForApproval = () => {
+  submitForm.post(route('exceptions.submit', props.exception.id))
+}
+
+// ── Revoke ───────────────────────────────────────────────────────────────────
+const showRevokeModal = ref(false)
+const revokeForm = useForm({ reason: '' })
+const submitRevoke = () => {
+  revokeForm.post(route('exceptions.revoke', props.exception.id), {
+    onSuccess: () => { showRevokeModal.value = false }
+  })
+}
+
+// ── Close ────────────────────────────────────────────────────────────────────
+const showCloseModal = ref(false)
+const closeForm = useForm({ closure_evidence: '' })
+const requiresEvidence = computed(() => ['high', 'critical'].includes(props.exception.criticality))
+const submitClose = () => {
+  closeForm.post(route('exceptions.close', props.exception.id), {
+    onSuccess: () => { showCloseModal.value = false }
+  })
+}
+
+// ── Step Approve/Reject ──────────────────────────────────────────────────────
+const showApproveModal = ref(false)
+const showRejectModal  = ref(false)
+const activeStep       = ref(null)
+const stepDecideForm   = useForm({ decision: '', comment: '' })
+
+const openApproveModal = (step) => {
+  activeStep.value = step
+  stepDecideForm.comment = ''
+  stepDecideForm.decision = 'approve'
+  showApproveModal.value = true
+}
+const openRejectModal = (step) => {
+  activeStep.value = step
+  stepDecideForm.comment = ''
+  stepDecideForm.decision = 'reject'
+  showRejectModal.value = true
+}
+const submitApprove = () => {
+  stepDecideForm.post(route('approvals.decide', activeStep.value.id), {
+    onSuccess: () => { showApproveModal.value = false }
+  })
+}
+const submitReject = () => {
+  if (!stepDecideForm.comment) return
+  stepDecideForm.post(route('approvals.decide', activeStep.value.id), {
+    onSuccess: () => { showRejectModal.value = false }
+  })
+}
+
+// ── Delegate ─────────────────────────────────────────────────────────────────
+const showDelegateModal = ref(false)
+const delegateForm = useForm({ delegate_to: '', comment: '' })
+const openDelegateModal = (step) => {
+  activeStep.value = step
+  delegateForm.reset()
+  showDelegateModal.value = true
+}
+const submitDelegate = () => {
+  delegateForm.post(route('approvals.delegate', activeStep.value.id), {
+    onSuccess: () => { showDelegateModal.value = false }
+  })
+}
+
+// ── Permission checks ────────────────────────────────────────────────────────
 const canRevoke = computed(() => {
   const revokableStates = ['approved', 'expiring_soon', 'awaiting_approval']
   return revokableStates.includes(props.exception.state)
@@ -193,6 +341,7 @@ const canRevoke = computed(() => {
 
 const isMyStep = (step) => step.approver_id === currentUserId.value
 
+// ── Formatters ───────────────────────────────────────────────────────────────
 const formatType = (type) => ({
   access_elevation: 'Access Elevation',
   mfa_exception:    'MFA Exception',
@@ -207,7 +356,7 @@ const stepClass = (step) => ({
   'step-approved': step.state === 'approved',
   'step-rejected': step.state === 'rejected',
   'step-pending':  step.state === 'pending',
-  'step-delegated':step.state === 'delegated',
+  'step-delegated': step.state === 'delegated',
 })
 
 const formatStepState = (state) => ({
@@ -230,10 +379,4 @@ const actionClass = (action) => ({
 
 const formatAction = (action) => action.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
 const controlStatusClass = (s) => ({ planned: 'status-planned', active: 'status-active', verified: 'status-verified' }[s] ?? '')
-
-const approveStep = (stepId) => {
-  router.post(route('approvals.decide', stepId), { decision: 'approve' })
-}
-const openRejectModal  = (stepId) => { /* TODO: modal */ }
-const openDelegateModal= (stepId) => { /* TODO: modal */ }
 </script>

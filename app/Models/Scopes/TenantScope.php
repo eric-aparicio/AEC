@@ -21,30 +21,27 @@ class TenantScope implements Scope
 {
     public function apply(Builder $builder, Model $model): void
     {
-        // Platform admins can see all tenants (for management only)
-        if (Auth::check() && Auth::user()->role === 'platform_admin') {
+        // 1. Check if user is already resolved in the auth guard.
+        // We use hasUser() instead of check() to avoid triggering recursive DB queries.
+        if (Auth::hasUser()) {
+            $user = Auth::user();
+            
+            // Platform admins can see all tenants
+            if ($user->role === 'platform_admin') {
+                return;
+            }
+
+            $builder->where($model->getTable() . '.tenant_id', $user->tenant_id);
             return;
         }
 
-        $tenantId = $this->resolveTenantId();
-
-        if ($tenantId) {
-            $builder->where($model->getTable() . '.tenant_id', $tenantId);
-        }
-    }
-
-    protected function resolveTenantId(): ?string
-    {
-        // Priority 1: Explicitly set tenant context (for API/queue workers)
+        // 2. Explicitly bound tenant context (e.g., for API, queue workers, or seeders)
         if (app()->bound('current.tenant.id')) {
-            return app('current.tenant.id');
+            $builder->where($model->getTable() . '.tenant_id', app('current.tenant.id'));
+            return;
         }
 
-        // Priority 2: Authenticated user's tenant
-        if (Auth::check()) {
-            return Auth::user()->tenant_id;
-        }
-
-        return null;
+        // 3. If no user is logged in (e.g., during login process itself), we do NOT apply the scope.
+        // This allows the initial login query (find by email) to succeed.
     }
 }

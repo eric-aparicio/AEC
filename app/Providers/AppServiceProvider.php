@@ -38,6 +38,11 @@ class AppServiceProvider extends ServiceProvider
             'auth' => fn () => [
                 'user' => auth()->user()?->only('id', 'name', 'email', 'role', 'tenant_id'),
             ],
+            'approvalsCount' => fn () => auth()->check()
+                ? \App\Models\ApprovalStep::where('approver_id', auth()->id())
+                                          ->where('state', 'pending')
+                                          ->count()
+                : 0,
         ]);
     }
 }

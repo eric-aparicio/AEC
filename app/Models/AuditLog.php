@@ -14,7 +14,7 @@ use Illuminate\Database\Eloquent\Model;
  */
 class AuditLog extends Model
 {
-    use HasUuids, HasTenancy;
+    use HasTenancy;
 
     // No updated_at column - immutable
     public $timestamps = false;

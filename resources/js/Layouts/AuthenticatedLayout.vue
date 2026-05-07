@@ -1,5 +1,12 @@
 <template>
-  <div class="app-shell" :class="{ 'dark': isDark }">
+  <div class="app-shell dark">
+    <!-- App Background Shapes -->
+    <div class="app-bg-shapes">
+      <div class="shape shape-1"></div>
+      <div class="shape shape-2"></div>
+      <div class="shape shape-3"></div>
+    </div>
+
     <!-- Sidebar -->
     <aside class="sidebar">
       <div class="sidebar-logo">
@@ -13,9 +20,6 @@
         </NavItem>
         <NavItem :href="route('exceptions.index')" :active="isActive('exceptions')" icon="shield-alert">
           Exceptions
-          <template #badge v-if="pendingCount > 0">
-            <span class="badge-count">{{ pendingCount }}</span>
-          </template>
         </NavItem>
         <NavItem
           v-if="canApprove"
@@ -36,6 +40,9 @@
         >
           Audit Log
         </NavItem>
+        <NavItem :href="route('profile.edit')" :active="isActive('profile')" icon="user">
+          Profile
+        </NavItem>
       </nav>
 
       <div class="sidebar-footer">
@@ -46,10 +53,16 @@
             <span class="user-role">{{ formatRole($page.props.auth.user.role) }}</span>
           </div>
         </div>
-        <button class="theme-toggle" @click="toggleDark" :title="isDark ? 'Light mode' : 'Dark mode'">
-          <span v-if="isDark">☀</span>
-          <span v-else>☾</span>
-        </button>
+        <div class="sidebar-footer-actions">
+          <button class="theme-toggle" @click="toggleDark" :title="isDark ? 'Light mode' : 'Dark mode'">
+            <span v-if="isDark">☀</span>
+            <span v-else>☾</span>
+          </button>
+          <form :action="route('logout')" method="POST">
+            <input type="hidden" name="_token" :value="csrfToken" />
+            <button type="submit" class="logout-btn" title="Sign out">⏻</button>
+          </form>
+        </div>
       </div>
     </aside>
 
@@ -59,13 +72,23 @@
         <slot name="header" />
       </header>
 
-      <!-- Flash messages -->
-      <div class="flash-container" v-if="$page.props.flash?.success">
-        <div class="flash flash-success">{{ $page.props.flash.success }}</div>
-      </div>
-      <div class="flash-container" v-if="$page.props.flash?.error">
-        <div class="flash flash-error">{{ $page.props.flash.error }}</div>
-      </div>
+      <!-- Flash messages (auto-dismiss) -->
+      <transition name="flash-slide">
+        <div class="flash-container" v-if="flashSuccess">
+          <div class="flash flash-success">
+            <span>{{ flashSuccess }}</span>
+            <button class="flash-close" @click="flashSuccess = null">×</button>
+          </div>
+        </div>
+      </transition>
+      <transition name="flash-slide">
+        <div class="flash-container" v-if="flashError">
+          <div class="flash flash-error">
+            <span>{{ flashError }}</span>
+            <button class="flash-close" @click="flashError = null">×</button>
+          </div>
+        </div>
+      </transition>
 
       <div class="page-content">
         <slot />
@@ -75,7 +98,7 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { usePage } from '@inertiajs/vue3'
 import NavItem from '@/Components/NavItem.vue'
 
@@ -87,6 +110,7 @@ const toggleDark = () => {
   localStorage.setItem('aec-dark', isDark.value)
 }
 
+const csrfToken  = computed(() => document.querySelector('meta[name="csrf-token"]')?.content)
 const user       = computed(() => page.props.auth?.user)
 const canApprove = computed(() => ['manager', 'security_reviewer', 'asset_owner', 'tenant_admin'].includes(user.value?.role))
 const canAudit   = computed(() => ['auditor', 'security_reviewer', 'tenant_admin', 'platform_admin'].includes(user.value?.role))
@@ -96,8 +120,7 @@ const userInitials = computed(() => {
   return name.split(' ').map(n => n[0]).slice(0, 2).join('').toUpperCase()
 })
 
-const pendingCount   = computed(() => 0) // would come from props
-const approvalsCount = computed(() => 0)
+const approvalsCount = computed(() => page.props.approvalsCount ?? 0)
 
 const isActive = (name) => page.url.startsWith('/' + name)
 
@@ -113,4 +136,19 @@ const formatRole = (role) => {
   }
   return map[role] ?? role
 }
+
+// Flash messages with auto-dismiss
+const flashSuccess = ref(page.props.flash?.success ?? null)
+const flashError   = ref(page.props.flash?.error ?? null)
+
+watch(() => page.props.flash, (flash) => {
+  if (flash?.success) {
+    flashSuccess.value = flash.success
+    setTimeout(() => { flashSuccess.value = null }, 5000)
+  }
+  if (flash?.error) {
+    flashError.value = flash.error
+    setTimeout(() => { flashError.value = null }, 7000)
+  }
+}, { immediate: true })
 </script>

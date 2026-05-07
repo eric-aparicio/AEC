@@ -204,12 +204,14 @@ class ExceptionRequestController extends Controller
 
     protected function getDashboardStats(string $tenantId): array
     {
+        $base = ExceptionRequest::where('tenant_id', $tenantId);
+
         return [
-            'active'           => ExceptionRequest::where('state', 'approved')->count(),
-            'expiring_soon'    => ExceptionRequest::where('state', 'expiring_soon')->count(),
-            'pending_approval' => ExceptionRequest::whereIn('state', ['submitted', 'under_review', 'awaiting_approval'])->count(),
-            'pending_closure'  => ExceptionRequest::where('state', 'pending_closure')->count(),
-            'critical'         => ExceptionRequest::where('criticality', 'critical')->whereIn('state', ['approved', 'expiring_soon'])->count(),
+            'active'           => (clone $base)->where('state', 'approved')->count(),
+            'expiring_soon'    => (clone $base)->where('state', 'expiring_soon')->count(),
+            'pending_approval' => (clone $base)->whereIn('state', ['submitted', 'under_review', 'awaiting_approval'])->count(),
+            'pending_closure'  => (clone $base)->where('state', 'pending_closure')->count(),
+            'critical'         => (clone $base)->where('criticality', 'critical')->whereIn('state', ['approved', 'expiring_soon'])->count(),
         ];
     }
 }
