@@ -8,6 +8,7 @@ use App\Models\ExceptionRequest;
 use App\Models\ExtensionRequest;
 use App\Models\User;
 use App\Services\ApprovalEngine;
+use App\Services\Notifier;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -15,14 +16,18 @@ class WatchdogProcessExceptions extends Command
 {
     protected $signature = 'aec:watchdog';
 
-    protected $description = 'Process approval step timeouts (escalation) and exception expirations';
+    protected $description = 'Process approval step timeouts (escalation), exception expirations and break-glass review SLAs';
 
-    public function handle(ApprovalEngine $engine): int
+    protected Notifier $notifier;
+
+    public function handle(ApprovalEngine $engine, Notifier $notifier): int
     {
+        $this->notifier = $notifier;
         $this->info('Starting AEC Watchdog...');
 
         $this->processStepTimeouts($engine);
         $this->processExpirations();
+        $this->processBreakGlassReviews();
 
         $this->info('Watchdog execution completed.');
 
@@ -45,7 +50,8 @@ class WatchdogProcessExceptions extends Command
             ->orderBy('step_order')
             ->get()
             ->groupBy('exception_request_id')
-            ->map(fn ($group) => $group->first()); // current step per exception
+            // current step per exception (several rows when it is a quorum)
+            ->flatMap(fn ($group) => $group->where('step_order', $group->min('step_order')));
 
         foreach ($steps as $step) {
             if (! $step->timeout_hours) continue;
@@ -82,6 +88,8 @@ class WatchdogProcessExceptions extends Command
                         'state'                => ApprovalStep::STATE_PENDING,
                         'timeout_hours'        => $step->timeout_hours,
                         'escalated_at'         => now(),
+                        'is_quorum'            => $step->is_quorum,
+                        'quorum_required_count'=> $step->quorum_required_count,
                     ]);
 
                     AuditLog::record(
@@ -92,6 +100,11 @@ class WatchdogProcessExceptions extends Command
                         actorId:    null, // system
                         newValue:   ['step' => $step->step_order, 'escalated_to' => $escalateTo, 'reason' => 'Approval step timed out'],
                     );
+
+                    $target = User::withoutGlobalScopes()->find($escalateTo);
+                    if ($target) {
+                        $this->notifier->stepAssigned($exception, $target, 'An approval step timed out and was escalated to you.');
+                    }
                     return;
                 }
 
@@ -109,6 +122,8 @@ class WatchdogProcessExceptions extends Command
                     oldValue:   ['state' => $oldState],
                     newValue:   ['state' => ExceptionRequest::STATE_REJECTED, 'reason' => 'Approval timed out with no escalation path'],
                 );
+
+                $this->notifier->decided($exception, 'rejected', 'No decision was taken in time.');
             });
 
             $count++;
@@ -133,6 +148,12 @@ class WatchdogProcessExceptions extends Command
             ->where('is_active', true)
             ->whereNull('deleted_at')
             ->whereNotIn('id', array_filter([$exception->requester_id, $step->approver_id]))
+            // nobody already sitting in this step (quorum seats)
+            ->whereNotIn('id', ApprovalStep::where('exception_request_id', $exception->id)
+                ->where('step_order', $step->step_order)
+                ->whereIn('state', [ApprovalStep::STATE_PENDING, ApprovalStep::STATE_APPROVED])
+                ->whereNotNull('approver_id')
+                ->pluck('approver_id')->all())
             ->orderBy('created_at')
             ->value('id');
 
@@ -144,12 +165,31 @@ class WatchdogProcessExceptions extends Command
         $today = today();
 
         // Access is valid through date_end (inclusive). Within 7 days: expiring_soon.
-        $expiringCount = ExceptionRequest::withoutGlobalScopes()
+        $expiring = ExceptionRequest::withoutGlobalScopes()
             ->whereNull('deleted_at')
             ->where('state', ExceptionRequest::STATE_APPROVED)
             ->whereDate('date_end', '>=', $today)
             ->whereDate('date_end', '<=', $today->copy()->addDays(7))
-            ->update(['state' => ExceptionRequest::STATE_EXPIRING_SOON, 'previous_state' => ExceptionRequest::STATE_APPROVED, 'updated_at' => now()]);
+            ->get();
+
+        foreach ($expiring as $exception) {
+            DB::transaction(function () use ($exception) {
+                $exception->update(['state' => ExceptionRequest::STATE_EXPIRING_SOON, 'previous_state' => ExceptionRequest::STATE_APPROVED]);
+
+                AuditLog::record(
+                    tenantId:   $exception->tenant_id,
+                    entityType: 'exception_request',
+                    entityId:   $exception->id,
+                    action:     'state_transition',
+                    actorId:    null, // system
+                    oldValue:   ['state' => ExceptionRequest::STATE_APPROVED],
+                    newValue:   ['state' => ExceptionRequest::STATE_EXPIRING_SOON, 'reason' => 'Ends within 7 days'],
+                );
+
+                $this->notifier->expiringSoon($exception);
+            });
+        }
+        $expiringCount = $expiring->count();
 
         $expiredExceptions = ExceptionRequest::withoutGlobalScopes()
             ->whereNull('deleted_at')
@@ -191,11 +231,53 @@ class WatchdogProcessExceptions extends Command
                     oldValue:   ['state' => $oldState],
                     newValue:   ['state' => $nextState, 'reason' => 'Exception expired'],
                 );
+
+                $this->notifier->expired($exception);
             });
             $expiredCount++;
         }
 
         $this->info("Marked {$expiringCount} exceptions as expiring soon.");
         $this->info("Processed {$expiredCount} expired exceptions.");
+    }
+
+    /**
+     * Break-glass access must be reviewed by security within 24h of activation.
+     * When the SLA is missed the breach is recorded once in the audit trail and
+     * security reviewers + tenant admins are alerted. Access is not revoked
+     * automatically: cutting emergency access mid-incident is a security call.
+     */
+    protected function processBreakGlassReviews(): void
+    {
+        $overdue = ExceptionRequest::withoutGlobalScopes()
+            ->whereNull('deleted_at')
+            ->where('is_break_glass', true)
+            ->whereNull('break_glass_reviewed_at')
+            ->whereNotNull('approved_at')
+            ->where('approved_at', '<=', now()->subHours(24))
+            ->whereNotExists(function ($q) {
+                $q->select(DB::raw(1))
+                  ->from('audit_logs')
+                  ->whereColumn('audit_logs.entity_id', 'exception_requests.id')
+                  ->where('audit_logs.action', 'break_glass_review_overdue');
+            })
+            ->get();
+
+        foreach ($overdue as $exception) {
+            DB::transaction(function () use ($exception) {
+                AuditLog::record(
+                    tenantId:   $exception->tenant_id,
+                    entityType: 'exception_request',
+                    entityId:   $exception->id,
+                    action:     'break_glass_review_overdue',
+                    actorId:    null, // system
+                    newValue:   ['activated_at' => $exception->approved_at->toISOString(), 'reason' => 'Post-hoc review not done within 24h'],
+                );
+
+                $this->notifier->breakGlassOverdue($exception);
+            });
+        }
+
+        $this->info("Flagged {$overdue->count()} overdue break-glass reviews.");
     }
 }

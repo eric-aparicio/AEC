@@ -12,6 +12,11 @@ class BusinessUnit extends Model
 
     protected $fillable = ['tenant_id', 'name', 'code', 'head_user_id'];
 
+    public function head()
+    {
+        return $this->belongsTo(User::class, 'head_user_id');
+    }
+
     public function exceptionRequests()
     {
         return $this->hasMany(ExceptionRequest::class);

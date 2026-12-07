@@ -24,6 +24,12 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('/create',     [ExceptionRequestController::class, 'create'])->name('create');
         Route::post('/',          [ExceptionRequestController::class, 'store'])->name('store');
         Route::get('/{exception}',[ExceptionRequestController::class, 'show'])->name('show');
+        Route::get('/{exception}/edit',  [ExceptionRequestController::class, 'edit'])->name('edit');
+        Route::put('/{exception}',       [ExceptionRequestController::class, 'update'])->name('update');
+        Route::delete('/{exception}',    [ExceptionRequestController::class, 'destroy'])->name('destroy');
+        Route::post('/{exception}/risk-override', [ExceptionRequestController::class, 'overrideRisk'])->name('risk-override');
+        Route::post('/{exception}/attachments',                [ExceptionRequestController::class, 'storeAttachment'])->name('attachments.store');
+        Route::get('/{exception}/attachments/{attachment}',    [ExceptionRequestController::class, 'downloadAttachment'])->name('attachments.show');
         // State transitions
         Route::post('/{exception}/submit', [ExceptionRequestController::class, 'submit'])->name('submit');
         Route::post('/{exception}/revoke', [ExceptionRequestController::class, 'revoke'])->name('revoke');
@@ -49,6 +55,25 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::prefix('audit')->name('audit.')->group(function () {
         Route::get('/',        [AuditLogController::class, 'index'])->name('index');
         Route::get('/export',  [AuditLogController::class, 'export'])->name('export');
+    });
+
+    // Tenant administration (tenant_admin only)
+    Route::prefix('admin')->name('admin.')->middleware('can:administer')->group(function () {
+        Route::redirect('/', '/admin/users')->name('index');
+        foreach ([
+            'users'          => \App\Http\Controllers\Admin\UserController::class,
+            'assets'         => \App\Http\Controllers\Admin\AssetController::class,
+            'vendors'        => \App\Http\Controllers\Admin\VendorController::class,
+            'business-units' => \App\Http\Controllers\Admin\BusinessUnitController::class,
+        ] as $resource => $controller) {
+            Route::get("/{$resource}",         [$controller, 'index'])->name("{$resource}.index");
+            Route::post("/{$resource}",        [$controller, 'store'])->name("{$resource}.store");
+            Route::put("/{$resource}/{id}",    [$controller, 'update'])->name("{$resource}.update")->whereUuid('id');
+        }
+        Route::get('/rules',            [\App\Http\Controllers\Admin\ApprovalRuleController::class, 'index'])->name('rules.index');
+        Route::post('/rules',           [\App\Http\Controllers\Admin\ApprovalRuleController::class, 'store'])->name('rules.store');
+        Route::put('/rules/{rule}',     [\App\Http\Controllers\Admin\ApprovalRuleController::class, 'update'])->name('rules.update');
+        Route::delete('/rules/{rule}',  [\App\Http\Controllers\Admin\ApprovalRuleController::class, 'destroy'])->name('rules.destroy');
     });
 
     // Profile

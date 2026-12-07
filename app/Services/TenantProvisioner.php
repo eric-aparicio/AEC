@@ -73,7 +73,8 @@ class TenantProvisioner
                 'steps_config' => [
                     ['approver_type' => 'role',          'role' => User::ROLE_MANAGER,           'timeout_hours' => 12],
                     ['approver_type' => 'dynamic_owner', 'timeout_hours' => 12],
-                    ['approver_type' => 'role',          'role' => User::ROLE_SECURITY_REVIEWER, 'timeout_hours' => 24],
+                    // Two different security reviewers (topped up with admins if needed)
+                    ['approver_type' => 'role',          'role' => User::ROLE_SECURITY_REVIEWER, 'timeout_hours' => 24, 'is_quorum' => true, 'quorum_required_count' => 2],
                     ['approver_type' => 'role',          'role' => User::ROLE_TENANT_ADMIN,      'timeout_hours' => 24],
                 ],
             ],

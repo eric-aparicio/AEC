@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Exceptions\WorkflowException;
 use App\Models\Asset;
+use App\Models\Attachment;
 use App\Models\BusinessUnit;
 use App\Models\CompensatingControl;
 use App\Models\ExceptionRequest;
@@ -15,7 +16,9 @@ use App\Services\ExceptionRequestService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -70,7 +73,118 @@ class ExceptionRequestController extends Controller
      */
     public function create(): Response
     {
-        return Inertia::render('Exceptions/Create', [
+        return Inertia::render('Exceptions/Create', $this->formProps());
+    }
+
+    /**
+     * GET /exceptions/{id}/edit - Same wizard, prefilled (drafts only)
+     */
+    public function edit(ExceptionRequest $exception): Response
+    {
+        $this->authorize('update', $exception);
+
+        return Inertia::render('Exceptions/Create', $this->formProps() + [
+            'exception' => $exception->only([
+                'id', 'human_readable_id', 'type', 'title', 'business_justification', 'technical_justification',
+                'asset_target_id', 'vendor_id', 'business_unit_id', 'environment',
+            ]) + [
+                'date_start' => $exception->date_start->toDateString(),
+                'date_end'   => $exception->date_end->toDateString(),
+                'controls'   => $exception->compensatingControls()->count(),
+            ],
+        ]);
+    }
+
+    /**
+     * PUT /exceptions/{id} - Update a draft (optionally submitting it)
+     */
+    public function update(Request $request, ExceptionRequest $exception)
+    {
+        $this->authorize('update', $exception);
+
+        /** @var User $user */
+        $user      = Auth::user();
+        $exception = $this->service->update($exception, $this->validateExceptionData($request), $user);
+
+        if (! $request->boolean('submit')) {
+            return redirect()->route('exceptions.show', $exception->id)->with('success', 'Draft updated.');
+        }
+
+        try {
+            $exception = $this->service->submit($exception, $user);
+        } catch (WorkflowException $e) {
+            return redirect()->route('exceptions.show', $exception->id)
+                             ->with('error', "Draft updated, but it could not be submitted: {$e->getMessage()}");
+        }
+
+        return redirect()->route('exceptions.show', $exception->id)->with('success', $exception->is_break_glass
+            ? "Break-glass {$exception->human_readable_id} activated. A post-hoc security review is required within 24h."
+            : "Exception {$exception->human_readable_id} submitted for approval.");
+    }
+
+    /**
+     * DELETE /exceptions/{id} - Delete a draft
+     */
+    public function destroy(ExceptionRequest $exception)
+    {
+        $this->authorize('delete', $exception);
+
+        $this->service->delete($exception, Auth::user());
+
+        return redirect()->route('exceptions.index')->with('success', "Draft {$exception->human_readable_id} deleted.");
+    }
+
+    /**
+     * POST /exceptions/{id}/risk-override
+     */
+    public function overrideRisk(Request $request, ExceptionRequest $exception)
+    {
+        $this->authorize('overrideRisk', $exception);
+
+        $data = $request->validate([
+            'score'         => 'required|integer|min:0|max:100',
+            'justification' => 'required|string|min:20|max:2000',
+        ]);
+
+        $this->service->overrideRisk($exception, Auth::user(), (int) $data['score'], $data['justification']);
+
+        return back()->with('success', 'Risk score adjusted.');
+    }
+
+    /**
+     * POST /exceptions/{id}/attachments
+     */
+    public function storeAttachment(Request $request, ExceptionRequest $exception)
+    {
+        $this->authorize('attach', $exception);
+
+        $data = $request->validate([
+            'file'       => 'required|file|max:10240|mimes:pdf,png,jpg,jpeg,gif,txt,csv,log,json,doc,docx,xls,xlsx,zip',
+            'purpose'    => ['required', Rule::in(Attachment::PURPOSES)],
+            'is_private' => 'boolean',
+            'control_id' => ['nullable', 'uuid', Rule::exists('compensating_controls', 'id')->where('exception_request_id', $exception->id)],
+        ]);
+
+        $this->service->addAttachment($exception, Auth::user(), $request->file('file'), $data);
+
+        return back()->with('success', 'File uploaded.');
+    }
+
+    /**
+     * GET /exceptions/{id}/attachments/{attachment}
+     */
+    public function downloadAttachment(ExceptionRequest $exception, Attachment $attachment)
+    {
+        abort_unless($attachment->exception_request_id === $exception->id, 404);
+        abort_unless(Auth::user()->can('viewAttachment', [$exception, $attachment]), 403);
+        abort_unless(Storage::disk('local')->exists($attachment->disk_path), 404);
+
+        return Storage::disk('local')->download($attachment->disk_path, $attachment->filename);
+    }
+
+    protected function formProps(): array
+    {
+        return [
             'assets'        => Asset::where('is_active', true)
                                     ->get(['id', 'name', 'type', 'criticality', 'environment', 'attributes'])
                                     ->map(fn (Asset $a) => [
@@ -93,18 +207,15 @@ class ExceptionRequestController extends Controller
                 ExceptionRequest::TYPE_SHADOW_IT        => 'Shadow IT Controlado',
                 ExceptionRequest::TYPE_LEGACY_SYSTEM    => 'Sistema Legacy',
             ],
-        ]);
+        ];
     }
 
     /**
-     * POST /exceptions - Create a new exception request.
-     * With submit=true (the wizard default) it is submitted right away.
+     * Shared validation for creating and editing a request.
      */
-    public function store(Request $request)
+    protected function validateExceptionData(Request $request): array
     {
-        /** @var User $user */
-        $user     = Auth::user();
-        $tenantId = $user->tenant_id;
+        $tenantId = Auth::user()->tenant_id;
         $inTenant = fn (string $table) => Rule::exists($table, 'id')->where('tenant_id', $tenantId);
 
         $data = $request->validate([
@@ -127,14 +238,27 @@ class ExceptionRequestController extends Controller
 
         // Vendor access must name the vendor
         if ($data['type'] === ExceptionRequest::TYPE_VENDOR_ACCESS && empty($data['vendor_id'])) {
-            return back()->withErrors(['vendor_id' => 'Vendor access exceptions must specify the vendor.'])->withInput();
+            throw ValidationException::withMessages(['vendor_id' => 'Vendor access exceptions must specify the vendor.']);
         }
 
         // Shadow IT: enforce max 90 days
         if ($data['type'] === ExceptionRequest::TYPE_SHADOW_IT
             && Carbon::parse($data['date_start'])->diffInDays(Carbon::parse($data['date_end'])) > 90) {
-            return back()->withErrors(['date_end' => 'Shadow IT exceptions cannot exceed 90 days.'])->withInput();
+            throw ValidationException::withMessages(['date_end' => 'Shadow IT exceptions cannot exceed 90 days.']);
         }
+
+        return $data;
+    }
+
+    /**
+     * POST /exceptions - Create a new exception request.
+     * With submit=true (the wizard default) it is submitted right away.
+     */
+    public function store(Request $request)
+    {
+        /** @var User $user */
+        $user = Auth::user();
+        $data = $this->validateExceptionData($request);
 
         $exception = $this->service->create($data, $user);
 
@@ -179,9 +303,14 @@ class ExceptionRequestController extends Controller
             'approvalSteps.approver',
             'approvalSteps.decidedBy',
             'extensionRequests.requestedBy',
-            'attachments',
+            'attachments.uploader',
             'auditLogs.actor',
         ]);
+
+        // Hide private attachments from people not allowed to see them
+        $exception->setRelation('attachments', $exception->attachments
+            ->filter(fn (Attachment $a) => $user->can('viewAttachment', [$exception, $a]))
+            ->values());
 
         $decidableStepIds = $this->engine->actionableStepsQuery($user)
             ->where('exception_request_id', $exception->id)
@@ -204,6 +333,10 @@ class ExceptionRequestController extends Controller
                 'reviewBreakGlass'   => $user->can('reviewBreakGlass', $exception),
                 'requestExtension'   => $user->can('requestExtension', $exception),
                 'decideExtension'    => $user->can('decideExtension', $exception),
+                'update'             => $user->can('update', $exception),
+                'delete'             => $user->can('delete', $exception),
+                'overrideRisk'       => $user->can('overrideRisk', $exception),
+                'attach'             => $user->can('attach', $exception),
                 'decideStepIds'      => $decidableStepIds,
             ],
         ]);

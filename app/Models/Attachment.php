@@ -20,8 +20,15 @@ class Attachment extends Model
         'is_private' => 'boolean',
     ];
 
+    const PURPOSES = ['evidence', 'justification', 'closure', 'control_proof'];
+
     public function exceptionRequest()
     {
         return $this->belongsTo(ExceptionRequest::class);
+    }
+
+    public function uploader()
+    {
+        return $this->belongsTo(User::class, 'uploaded_by');
     }
 }

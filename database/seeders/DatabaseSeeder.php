@@ -65,6 +65,15 @@ class DatabaseSeeder extends Seeder
             'is_active'  => true,
         ]);
 
+        User::create([
+            'tenant_id'  => $tenant->id,
+            'name'       => 'Elena Torres',
+            'email'      => 'security2@acme.local',
+            'password'   => Hash::make('password'),
+            'role'       => 'security_reviewer',
+            'department' => 'Information Security',
+            'is_active'  => true,
+        ]);
         $auditor = User::create([
             'tenant_id'  => $tenant->id,
             'name'       => 'Laura Sánchez',
@@ -252,6 +261,7 @@ class DatabaseSeeder extends Seeder
         echo "     admin@acme.local        (Tenant Admin)\n";
         echo "     manager@acme.local      (Manager)\n";
         echo "     security@acme.local     (Security Reviewer)\n";
+        echo "     security2@acme.local    (Security Reviewer, 2nd for quorum)\n";
         echo "     auditor@acme.local      (Auditor)\n";
         echo "     requester@acme.local    (Requester)\n";
         echo "     assetowner@acme.local   (Asset Owner)\n";

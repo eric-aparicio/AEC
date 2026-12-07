@@ -8,6 +8,8 @@
       </div>
       <div class="topbar-actions">
         <!-- Context actions based on state -->
+        <Link v-if="can.update" :href="route('exceptions.edit', exception.id)" class="btn btn-secondary">Edit draft</Link>
+        <button v-if="can.delete" @click="deleteDraft" class="btn btn-ghost">Delete draft</button>
         <button
           v-if="can.submit"
           @click="submitForApproval"
@@ -111,9 +113,11 @@
             <span class="risk-total-value">{{ exception.risk_assessment.total_score }} / 100</span>
             <RiskBadge :level="exception.risk_assessment.risk_level" size="lg" />
           </div>
-          <div v-if="exception.risk_assessment.manual_override" class="risk-override-notice">
-            ⚠ Manual override applied by reviewer. Justification: {{ exception.risk_assessment.override_justification }}
+          <div v-if="exception.risk_score_manual_override !== null" class="risk-override-notice">
+            ⚠ Score manually adjusted to <strong>{{ exception.risk_score_manual_override }}</strong> (calculated: {{ exception.risk_assessment.total_score }}).
+            Justification: {{ exception.risk_override_reason }}
           </div>
+          <button v-if="can.overrideRisk" @click="openOverride" class="btn btn-ghost btn-sm mt-2">Adjust risk score</button>
         </div>
 
         <!-- Compensating Controls -->
@@ -212,6 +216,43 @@
               </div>
             </div>
           </div>
+        </div>
+
+        <!-- Attachments / evidence -->
+        <div class="detail-card" v-if="exception.attachments?.length > 0 || can.attach">
+          <h2 class="section-title">Evidence & Attachments</h2>
+          <div class="control-list">
+            <div v-for="file in exception.attachments" :key="file.id" class="control-item">
+              <div class="control-header">
+                <a :href="route('exceptions.attachments.show', [exception.id, file.id])" class="mono">📎 {{ file.filename }}</a>
+                <span>
+                  <span class="badge badge-env">{{ file.purpose.replace(/_/g, ' ') }}</span>
+                  <span v-if="file.is_private" class="badge-unmet ml-2">private</span>
+                </span>
+              </div>
+              <p class="field-hint">{{ formatSize(file.size_bytes) }} · {{ file.uploader?.name }} · {{ formatDate(file.created_at) }}</p>
+            </div>
+            <p v-if="!exception.attachments?.length" class="field-hint">No files attached yet.</p>
+          </div>
+          <form v-if="can.attach" @submit.prevent="submitAttachment" class="mt-3">
+            <div class="control-form-row">
+              <input type="file" class="form-input" @input="attachForm.file = $event.target.files[0]" required />
+              <select v-model="attachForm.purpose" class="form-select sm">
+                <option value="evidence">Evidence</option>
+                <option value="justification">Justification</option>
+                <option value="closure">Closure</option>
+                <option value="control_proof">Control proof</option>
+              </select>
+              <select v-if="attachForm.purpose === 'control_proof' && exception.compensating_controls?.length" v-model="attachForm.control_id" class="form-select sm">
+                <option :value="null">Control…</option>
+                <option v-for="c in exception.compensating_controls" :key="c.id" :value="c.id">{{ c.type.replace(/_/g, ' ') }}</option>
+              </select>
+              <label class="field-hint"><input type="checkbox" v-model="attachForm.is_private" /> private</label>
+              <button type="submit" class="btn btn-secondary btn-sm" :disabled="attachForm.processing || !attachForm.file">Upload</button>
+            </div>
+            <div class="field-hint">PDF, images, Office, CSV/TXT, ZIP · max 10 MB</div>
+            <div v-if="attachForm.errors.file" class="field-error">{{ attachForm.errors.file }}</div>
+          </form>
         </div>
       </div>
 
@@ -326,6 +367,28 @@
         </div>
       </form>
     </Modal>
+    <!-- Risk override modal -->
+    <Modal :show="showOverrideModal" @close="showOverrideModal = false">
+      <template #title>Adjust Risk Score</template>
+      <form @submit.prevent="submitOverride">
+        <div class="form-group">
+          <label class="form-label">New score (0-100) <span class="required">*</span></label>
+          <input v-model.number="overrideForm.score" type="number" min="0" max="100" class="form-input" required />
+          <div class="field-hint">0-25 low · 26-50 medium · 51-75 high · 76-100 critical. A different level re-evaluates the approval flow.</div>
+          <div v-if="overrideForm.errors.score" class="field-error">{{ overrideForm.errors.score }}</div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Justification <span class="required">*</span></label>
+          <textarea v-model="overrideForm.justification" rows="3" class="form-textarea" placeholder="Minimum 20 characters..." />
+          <div v-if="overrideForm.errors.justification" class="field-error">{{ overrideForm.errors.justification }}</div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" @click="showOverrideModal = false" class="btn btn-ghost">Cancel</button>
+          <button type="submit" class="btn btn-primary" :disabled="overrideForm.processing">Apply</button>
+        </div>
+      </form>
+    </Modal>
+
     <!-- Extension request modal -->
     <Modal :show="showExtensionModal" @close="showExtensionModal = false">
       <template #title>Request Extension</template>
@@ -460,6 +523,40 @@ const submitDelegate = () => {
 const canRevoke = computed(() => !!props.can.revoke)
 const isMyStep  = (step) => (props.can.decideStepIds ?? []).includes(step.id)
 
+// ── Draft edit/delete ───────────────────────────────────────────────────────
+const deleteDraft = () => {
+  if (confirm(`Delete draft ${props.exception.human_readable_id}?`)) {
+    router.delete(route('exceptions.destroy', props.exception.id))
+  }
+}
+
+// ── Risk override ───────────────────────────────────────────────────────────
+const showOverrideModal = ref(false)
+const overrideForm = useForm({ score: 0, justification: '' })
+const openOverride = () => {
+  overrideForm.score = props.exception.risk_score_manual_override ?? props.exception.risk_score
+  overrideForm.justification = ''
+  overrideForm.clearErrors()
+  showOverrideModal.value = true
+}
+const submitOverride = () => {
+  overrideForm.post(route('exceptions.risk-override', props.exception.id), {
+    preserveScroll: true,
+    onSuccess: () => { showOverrideModal.value = false },
+  })
+}
+
+// ── Attachments ─────────────────────────────────────────────────────────────
+const attachForm = useForm({ file: null, purpose: 'evidence', is_private: false, control_id: null })
+const submitAttachment = () => {
+  attachForm.post(route('exceptions.attachments.store', props.exception.id), {
+    forceFormData: true,
+    preserveScroll: true,
+    onSuccess: () => attachForm.reset(),
+  })
+}
+const formatSize = (b) => b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB'
+
 // ── Compensating controls ───────────────────────────────────────────────────
 const controlForm = useForm({ type: '', description: '' })
 const submitControl = () => {
@@ -531,9 +628,9 @@ const formatStepState = (state) => ({
 }[state] ?? state)
 
 const actionClass = (action) => ({
-  'dot-create':   ['created'].includes(action),
+  'dot-create':   ['created', 'updated', 'attachment_added', 'control_added'].includes(action),
   'dot-approve':  ['approval_decision', 'control_verified', 'extension_approved', 'break_glass_reviewed'].includes(action),
-  'dot-warning':  ['break_glass_activated', 'escalated'].includes(action),
+  'dot-warning':  ['break_glass_activated', 'escalated', 'risk_overridden', 'break_glass_review_overdue'].includes(action),
   'dot-danger':   ['revoked', 'extension_rejected'].includes(action),
   'dot-success':  ['closed'].includes(action),
   'dot-default':  true,

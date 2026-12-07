@@ -28,5 +28,8 @@ class AppServiceProvider extends ServiceProvider
 
         // Register policies
         Gate::policy(ExceptionRequest::class, ExceptionRequestPolicy::class);
+
+        // Tenant administration screens (users, assets, vendors, rules)
+        Gate::define('administer', fn (\App\Models\User $user) => $user->isTenantAdmin());
     }
 }

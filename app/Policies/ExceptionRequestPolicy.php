@@ -35,15 +35,55 @@ class ExceptionRequestPolicy
         return $exception->requester_id === $user->id || $user->isTenantAdmin();
     }
 
+    /**
+     * Edit a draft: its requester (or a tenant admin). Submitted requests are
+     * immutable; they can only be revoked.
+     */
     public function update(User $user, ExceptionRequest $exception): bool
     {
         if ($user->tenant_id !== $exception->tenant_id) return false;
-        if ($exception->isTerminal()) return false;
-        // Requesters can only edit their own drafts
-        if ($user->isRequester()) {
-            return $exception->requester_id === $user->id && $exception->state === ExceptionRequest::STATE_DRAFT;
-        }
-        return $user->hasRole('manager', 'security_reviewer', 'tenant_admin');
+        if ($exception->state !== ExceptionRequest::STATE_DRAFT) return false;
+
+        return $exception->requester_id === $user->id || $user->isTenantAdmin();
+    }
+
+    public function delete(User $user, ExceptionRequest $exception): bool
+    {
+        return $this->update($user, $exception);
+    }
+
+    public function overrideRisk(User $user, ExceptionRequest $exception): bool
+    {
+        if ($user->tenant_id !== $exception->tenant_id) return false;
+        if ($exception->is_break_glass || $exception->requester_id === $user->id) return false;
+        if (! in_array($exception->state, [ExceptionRequest::STATE_DRAFT, ExceptionRequest::STATE_AWAITING_APPROVAL], true)) return false;
+
+        return $user->hasRole('security_reviewer', 'tenant_admin');
+    }
+
+    /**
+     * Upload evidence: anyone involved who can see the exception, except
+     * auditors (read-only), while it is not finished.
+     */
+    public function attach(User $user, ExceptionRequest $exception): bool
+    {
+        if (! $this->view($user, $exception)) return false;
+        if ($user->isAuditor()) return false;
+
+        return ! in_array($exception->state, [ExceptionRequest::STATE_ARCHIVED], true);
+    }
+
+    /**
+     * Private attachments are only visible to security, admins, auditors and
+     * whoever uploaded them.
+     */
+    public function viewAttachment(User $user, ExceptionRequest $exception, \App\Models\Attachment $attachment): bool
+    {
+        if (! $this->view($user, $exception)) return false;
+        if (! $attachment->is_private) return true;
+
+        return $attachment->uploaded_by === $user->id
+            || $user->hasRole('security_reviewer', 'tenant_admin', 'auditor', 'platform_admin');
     }
 
     public function revoke(User $user, ExceptionRequest $exception): bool

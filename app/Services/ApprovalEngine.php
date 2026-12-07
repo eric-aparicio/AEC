@@ -25,12 +25,22 @@ class ApprovalEngine
     /**
      * Evaluate rules for a given exception and generate the approval steps.
      *
+     * When the exception already has steps (re-evaluation after a manual risk
+     * override) the pending ones are marked as superseded and the new steps
+     * are appended after them, so the decision history is never deleted.
+     *
+     * A quorum step (quorum_required_count = N) becomes N parallel rows with
+     * the same step_order, each assigned to a different person: all of them
+     * must approve before the flow moves on.
+     *
      * @throws WorkflowException when nobody in the tenant can approve it.
      */
     public function generateSteps(ExceptionRequest $exception): void
     {
-        // Delete any previously generated steps (e.g., after risk override)
-        $exception->approvalSteps()->delete();
+        $offset = (int) $exception->approvalSteps()->max('step_order');
+        if ($offset > 0) {
+            $this->skipPendingSteps($exception, 'Superseded: approval flow re-evaluated.');
+        }
 
         $rule  = $this->findMatchingRule($exception);
         $steps = $rule
@@ -46,25 +56,77 @@ class ApprovalEngine
         if (empty($steps)) {
             $adminId = $this->findFirstUserByRole($exception->tenant_id, User::ROLE_TENANT_ADMIN, $exception->requester_id);
             if (! $adminId) {
-                throw new WorkflowException('No eligible approvers exist in this organization for this request.');
+                throw new WorkflowException('No eligible approvers exist in this organization for this request. Ask your administrator to add approvers.');
             }
             $steps[] = ['approver_type' => 'role', 'approver_id' => $adminId, 'group_id' => User::ROLE_TENANT_ADMIN, 'timeout_hours' => 48];
         }
 
-        foreach ($steps as $order => $stepData) {
-            ApprovalStep::create([
-                'exception_request_id' => $exception->id,
-                'step_order'           => $order + 1,
-                'approver_type'        => $stepData['approver_type'],
-                'approver_id'          => $stepData['approver_id'] ?? null,
-                'group_id'             => $stepData['group_id'] ?? null,
-                'state'                => ApprovalStep::STATE_PENDING,
-                'timeout_hours'        => $stepData['timeout_hours'] ?? 24,
-                'escalate_to_id'       => $stepData['escalate_to_id'] ?? null,
-                'is_quorum'            => $stepData['is_quorum'] ?? false,
-                'quorum_required_count'=> $stepData['quorum_required_count'] ?? null,
-            ]);
+        foreach ($steps as $index => $stepData) {
+            $order = $offset + $index + 1;
+
+            $approvers = ! empty($stepData['is_quorum']) && ($stepData['quorum_required_count'] ?? 0) > 1
+                ? $this->resolveQuorum($exception, $stepData)
+                : [$stepData['approver_id'] ?? null];
+
+            foreach ($approvers as $approverId) {
+                ApprovalStep::create([
+                    'exception_request_id' => $exception->id,
+                    'step_order'           => $order,
+                    'approver_type'        => $stepData['approver_type'],
+                    'approver_id'          => $approverId,
+                    'group_id'             => $stepData['group_id'] ?? null,
+                    'state'                => ApprovalStep::STATE_PENDING,
+                    'timeout_hours'        => $stepData['timeout_hours'] ?? 24,
+                    'escalate_to_id'       => $stepData['escalate_to_id'] ?? null,
+                    'is_quorum'            => count($approvers) > 1,
+                    'quorum_required_count'=> count($approvers) > 1 ? count($approvers) : null,
+                ]);
+            }
         }
+    }
+
+    /**
+     * N distinct approvers for a quorum step: users of the role first, topped
+     * up with tenant admins. Never the requester.
+     *
+     * @return string[]
+     */
+    protected function resolveQuorum(ExceptionRequest $exception, array $stepData): array
+    {
+        $needed = (int) $stepData['quorum_required_count'];
+        $role   = $stepData['group_id'] ?? User::ROLE_SECURITY_REVIEWER;
+
+        $ids = $this->findUsersByRole($exception->tenant_id, $role, [$exception->requester_id], $needed);
+        if (count($ids) < $needed) {
+            $ids = array_merge($ids, $this->findUsersByRole(
+                $exception->tenant_id,
+                User::ROLE_TENANT_ADMIN,
+                array_merge($ids, [$exception->requester_id]),
+                $needed - count($ids)
+            ));
+        }
+
+        if (count($ids) < $needed) {
+            $label = str_replace('_', ' ', $role);
+            throw new WorkflowException(
+                "The approval rule requires a quorum of {$needed} {$label}s, but only " . count($ids) . ' eligible approver(s) exist. Ask your administrator to add approvers.'
+            );
+        }
+
+        return $ids;
+    }
+
+    /** @return string[] */
+    protected function findUsersByRole(string $tenantId, string $role, array $exclude, int $limit): array
+    {
+        return User::where('tenant_id', $tenantId)
+                   ->where('role', $role)
+                   ->where('is_active', true)
+                   ->whereNotIn('id', array_filter($exclude))
+                   ->orderBy('created_at')
+                   ->limit($limit)
+                   ->pluck('id')
+                   ->all();
     }
 
     /**

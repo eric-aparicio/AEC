@@ -25,6 +25,7 @@ class ExceptionRequestService
     public function __construct(
         protected ApprovalEngine    $approvalEngine,
         protected RiskScoringService $riskScoring,
+        protected Notifier           $notifier,
     ) {}
 
     // -----------------------------------------------------------------------
@@ -33,6 +34,16 @@ class ExceptionRequestService
 
     public function create(array $data, User $requester): ExceptionRequest
     {
+        $tenant = $requester->tenant;
+        $open   = ExceptionRequest::where('tenant_id', $tenant->id)
+            ->whereNotIn('state', [
+                ExceptionRequest::STATE_CLOSED, ExceptionRequest::STATE_REJECTED,
+                ExceptionRequest::STATE_REVOKED, ExceptionRequest::STATE_ARCHIVED, ExceptionRequest::STATE_EXPIRED,
+            ])->count();
+        if ($tenant->max_active_exceptions && $open >= $tenant->max_active_exceptions) {
+            throw new WorkflowException("Your plan allows up to {$tenant->max_active_exceptions} open exceptions.");
+        }
+
         return DB::transaction(function () use ($data, $requester) {
             $controls = $data['compensating_controls'] ?? [];
             unset($data['compensating_controls']);
@@ -65,19 +76,7 @@ class ExceptionRequestService
                 ]);
             }
 
-            // Calculate risk score
-            $exception->load('asset', 'vendor');
-            $assessment = $this->riskScoring->calculate($exception);
-
-            // Break-glass: automatically set max risk
-            if ($exception->is_break_glass) {
-                $exception->update(['risk_score' => 100, 'criticality' => 'critical']);
-                $assessment->update(['total_score' => 100, 'risk_level' => 'critical']);
-            }
-
-            $exception->update([
-                'compensating_controls_required' => $exception->requiresCompensatingControls(),
-            ]);
+            $this->recalculateRisk($exception);
 
             AuditLog::record(
                 tenantId:   $requester->tenant_id,
@@ -90,6 +89,208 @@ class ExceptionRequestService
 
             return $exception;
         });
+    }
+
+    /**
+     * Risk score, criticality and the "controls required" flag. A manual
+     * override set by a reviewer takes precedence over the calculated score.
+     */
+    protected function recalculateRisk(ExceptionRequest $exception): void
+    {
+        $exception->load('asset', 'vendor');
+        $assessment = $this->riskScoring->calculate($exception);
+
+        if ($exception->is_break_glass) {
+            // Break-glass is always maximum risk
+            $exception->update(['risk_score' => 100, 'criticality' => 'critical']);
+            $assessment->update(['total_score' => 100, 'risk_level' => 'critical']);
+        } elseif ($exception->risk_score_manual_override !== null) {
+            $exception->update(['criticality' => $exception->getRiskLevel()]);
+        }
+
+        $exception->update([
+            'compensating_controls_required' => $exception->requiresCompensatingControls(),
+        ]);
+    }
+
+    // -----------------------------------------------------------------------
+    // Edit / delete drafts
+    // -----------------------------------------------------------------------
+
+    public function update(ExceptionRequest $exception, array $data, User $actor): ExceptionRequest
+    {
+        if ($exception->state !== ExceptionRequest::STATE_DRAFT) {
+            throw new WorkflowException('Only drafts can be edited.');
+        }
+
+        return DB::transaction(function () use ($exception, $data, $actor) {
+            $controls = $data['compensating_controls'] ?? [];
+            unset($data['compensating_controls']);
+
+            $before = $exception->only(array_keys($data));
+
+            $data['is_break_glass'] = $data['type'] === ExceptionRequest::TYPE_BREAK_GLASS;
+            $data['duration_days']  = (int) abs(Carbon::parse($data['date_start'])->startOfDay()
+                ->diffInDays(Carbon::parse($data['date_end'])->startOfDay()));
+            // Optional fields left out of the form are cleared
+            foreach (['technical_justification', 'asset_target_id', 'vendor_id', 'business_unit_id'] as $optional) {
+                $data[$optional] = $data[$optional] ?? null;
+            }
+
+            $exception->update($data);
+
+            foreach ($controls as $control) {
+                $exception->compensatingControls()->create([
+                    'type'        => $control['type'],
+                    'description' => $control['description'],
+                    'owner_id'    => $actor->id,
+                    'status'      => CompensatingControl::STATUS_PLANNED,
+                ]);
+            }
+
+            $this->recalculateRisk($exception);
+            $exception->refresh();
+
+            AuditLog::record(
+                tenantId:   $actor->tenant_id,
+                entityType: 'exception_request',
+                entityId:   $exception->id,
+                action:     'updated',
+                actorId:    $actor->id,
+                oldValue:   $this->jsonSafe($before),
+                newValue:   $this->jsonSafe($exception->only(array_keys($before)) + ['risk_score' => $exception->risk_score, 'criticality' => $exception->criticality]),
+            );
+
+            return $exception;
+        });
+    }
+
+    public function delete(ExceptionRequest $exception, User $actor): void
+    {
+        if ($exception->state !== ExceptionRequest::STATE_DRAFT) {
+            throw new WorkflowException('Only drafts can be deleted. Submitted requests must be revoked instead.');
+        }
+
+        DB::transaction(function () use ($exception, $actor) {
+            $exception->delete(); // soft delete: kept for the audit trail
+
+            AuditLog::record(
+                tenantId:   $actor->tenant_id,
+                entityType: 'exception_request',
+                entityId:   $exception->id,
+                action:     'deleted',
+                actorId:    $actor->id,
+                oldValue:   ['state' => ExceptionRequest::STATE_DRAFT, 'human_readable_id' => $exception->human_readable_id],
+            );
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Manual risk override (security reviewer / tenant admin)
+    // -----------------------------------------------------------------------
+
+    public function overrideRisk(ExceptionRequest $exception, User $actor, int $score, string $justification): ExceptionRequest
+    {
+        if ($exception->is_break_glass) {
+            throw new WorkflowException('Break-glass exceptions always have maximum risk.');
+        }
+        if (! in_array($exception->state, [ExceptionRequest::STATE_DRAFT, ExceptionRequest::STATE_AWAITING_APPROVAL], true)) {
+            throw new WorkflowException('The risk can only be adjusted before the exception is approved.');
+        }
+        if ($actor->id === $exception->requester_id) {
+            throw new WorkflowException('The requester cannot adjust the risk of their own request.');
+        }
+
+        return DB::transaction(function () use ($exception, $actor, $score, $justification) {
+            $oldLevel = $exception->getRiskLevel();
+            $oldScore = $exception->effectiveRiskScore();
+
+            $exception->update([
+                'risk_score_manual_override' => $score,
+                'risk_override_reason'       => $justification,
+            ]);
+            $exception->update([
+                'criticality'                    => $exception->getRiskLevel(),
+                'compensating_controls_required' => $exception->requiresCompensatingControls(),
+            ]);
+            $exception->riskAssessment?->update([
+                'manual_override'        => true,
+                'override_justification' => $justification,
+                'overridden_by'          => $actor->id,
+            ]);
+
+            AuditLog::record(
+                tenantId:   $actor->tenant_id,
+                entityType: 'exception_request',
+                entityId:   $exception->id,
+                action:     'risk_overridden',
+                actorId:    $actor->id,
+                oldValue:   ['risk_score' => $oldScore, 'risk_level' => $oldLevel],
+                newValue:   ['risk_score' => $score, 'risk_level' => $exception->getRiskLevel(), 'reason' => $justification],
+            );
+
+            // A different risk level may need a different approval flow
+            if ($exception->state === ExceptionRequest::STATE_AWAITING_APPROVAL && $oldLevel !== $exception->getRiskLevel()) {
+                $exception->load('asset', 'requester');
+                $this->approvalEngine->generateSteps($exception);
+                $this->notifier->approvalPending($exception);
+            }
+
+            return $exception->refresh();
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Attachments (evidence)
+    // -----------------------------------------------------------------------
+
+    public function addAttachment(ExceptionRequest $exception, User $actor, \Illuminate\Http\UploadedFile $file, array $data): \App\Models\Attachment
+    {
+        $path = $file->store("attachments/{$exception->tenant_id}/{$exception->id}", 'local');
+
+        try {
+            return DB::transaction(function () use ($exception, $actor, $file, $data, $path) {
+                $attachment = $exception->attachments()->create([
+                    'tenant_id'   => $exception->tenant_id,
+                    'uploaded_by' => $actor->id,
+                    'filename'    => mb_substr($file->getClientOriginalName(), 0, 255),
+                    'disk_path'   => $path,
+                    'mime_type'   => $file->getMimeType() ?? 'application/octet-stream',
+                    'size_bytes'  => $file->getSize(),
+                    'purpose'     => $data['purpose'],
+                    'is_private'  => (bool) ($data['is_private'] ?? false),
+                ]);
+
+                if (! empty($data['control_id'])) {
+                    $exception->compensatingControls()->whereKey($data['control_id'])
+                        ->update(['evidence_attachment_id' => $attachment->id]);
+                }
+
+                AuditLog::record(
+                    tenantId:   $actor->tenant_id,
+                    entityType: 'exception_request',
+                    entityId:   $exception->id,
+                    action:     'attachment_added',
+                    actorId:    $actor->id,
+                    newValue:   [
+                        'attachment_id' => $attachment->id,
+                        'filename'      => $attachment->filename,
+                        'purpose'       => $attachment->purpose,
+                        'sha256'        => hash_file('sha256', $file->getRealPath()),
+                    ],
+                );
+
+                return $attachment;
+            });
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Storage::disk('local')->delete($path);
+            throw $e;
+        }
+    }
+
+    protected function jsonSafe(array $values): array
+    {
+        return array_map(fn ($v) => $v instanceof \DateTimeInterface ? $v->format('Y-m-d') : $v, $values);
     }
 
     // -----------------------------------------------------------------------
@@ -141,6 +342,8 @@ class ExceptionRequestService
                 newValue:   ['state' => $exception->state],
             );
 
+            $this->notifier->approvalPending($exception);
+
             return $exception->refresh();
         });
     }
@@ -176,6 +379,18 @@ class ExceptionRequestService
                 newValue:   ['state' => $nextState, 'step' => $step->step_order, 'decision' => $decision, 'reason' => $comment],
             );
 
+            if ($nextState === ExceptionRequest::STATE_APPROVED) {
+                $this->notifier->decided($exception, 'approved', $comment);
+            } elseif ($nextState === ExceptionRequest::STATE_REJECTED) {
+                $this->notifier->decided($exception, 'rejected', $comment);
+            } elseif (! $exception->approvalSteps()
+                ->where('step_order', $step->step_order)
+                ->where('state', ApprovalStep::STATE_PENDING)
+                ->exists()) {
+                // This stage is complete (all quorum seats decided): notify the next one
+                $this->notifier->approvalPending($exception);
+            }
+
             return $exception->refresh();
         });
     }
@@ -190,6 +405,15 @@ class ExceptionRequestService
         }
         if ($delegatee->id === $step->exceptionRequest->requester_id) {
             throw new WorkflowException('A step cannot be delegated to the requester of the exception.');
+        }
+        // Quorum: the same person cannot hold two seats of the same step
+        $alreadyInStep = ApprovalStep::where('exception_request_id', $step->exception_request_id)
+            ->where('step_order', $step->step_order)
+            ->where('approver_id', $delegatee->id)
+            ->whereIn('state', [ApprovalStep::STATE_PENDING, ApprovalStep::STATE_APPROVED])
+            ->exists();
+        if ($alreadyInStep) {
+            throw new WorkflowException('The selected user is already an approver of this step.');
         }
 
         return DB::transaction(function () use ($step, $actor, $delegatee, $comment) {
@@ -209,6 +433,8 @@ class ExceptionRequestService
                 'state'                => ApprovalStep::STATE_PENDING,
                 'timeout_hours'        => $step->timeout_hours,
                 'escalate_to_id'       => $step->escalate_to_id,
+                'is_quorum'            => $step->is_quorum,
+                'quorum_required_count'=> $step->quorum_required_count,
             ]);
 
             AuditLog::record(
@@ -219,6 +445,8 @@ class ExceptionRequestService
                 actorId:    $actor->id,
                 newValue:   ['step' => $step->step_order, 'delegated_to' => $delegatee->id, 'delegatee_name' => $delegatee->name, 'reason' => $comment],
             );
+
+            $this->notifier->stepAssigned($step->exceptionRequest, $delegatee, "{$actor->name} delegated an approval step to you.");
 
             return $newStep;
         });
@@ -247,6 +475,8 @@ class ExceptionRequestService
                 oldValue:   ['state' => ExceptionRequest::STATE_DRAFT],
                 newValue:   ['state' => ExceptionRequest::STATE_APPROVED, 'review_sla_hours' => 24],
             );
+
+            $this->notifier->breakGlassActivated($exception);
 
             return $exception->refresh();
         });
@@ -388,6 +618,8 @@ class ExceptionRequestService
                 newValue:   ['state' => ExceptionRequest::STATE_REVOKED, 'reason' => $reason],
             );
 
+            $this->notifier->revoked($exception, $reason);
+
             return $exception->refresh();
         });
     }
@@ -475,6 +707,8 @@ class ExceptionRequestService
                 newValue:   ['state' => ExceptionRequest::STATE_EXTENSION_REQUESTED, 'new_date_end' => $newEnd->toDateString(), 'reason' => $data['reason']],
             );
 
+            $this->notifier->extensionRequested($exception, $newEnd->toDateString());
+
             return $extension;
         });
     }
@@ -533,6 +767,8 @@ class ExceptionRequestService
                 oldValue:   ['state' => $oldState, 'date_end' => $oldEnd],
                 newValue:   ['state' => $exception->state, 'date_end' => $exception->date_end->toDateString(), 'reason' => $comment],
             );
+
+            $this->notifier->extensionDecided($exception, $approve, $comment);
 
             return $exception->refresh();
         });

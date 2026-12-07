@@ -4,7 +4,7 @@
       <div class="breadcrumb">
         <Link :href="route('exceptions.index')">Exceptions</Link>
         <span class="breadcrumb-sep">/</span>
-        <span>New Exception Request</span>
+        <span>{{ isEdit ? `Edit draft ${exception.human_readable_id}` : 'New Exception Request' }}</span>
       </div>
     </template>
 
@@ -228,7 +228,14 @@
             <button type="button" v-if="currentStep < stepLabels.length - 1" @click="nextStep" class="btn btn-primary">
               Next →
             </button>
-            <button v-else type="submit" class="btn btn-primary" :class="{ 'btn-glass': form.type === 'break_glass' }" :disabled="form.processing">
+            <button
+              v-if="currentStep === stepLabels.length - 1"
+              type="button"
+              class="btn btn-secondary"
+              :disabled="form.processing"
+              @click="send(false)"
+            >Save as draft</button>
+            <button v-if="currentStep === stepLabels.length - 1" type="submit" class="btn btn-primary" :class="{ 'btn-glass': form.type === 'break_glass' }" :disabled="form.processing">
               {{ form.processing ? 'Submitting…' : (form.type === 'break_glass' ? '⚡ Activate Break-Glass' : 'Submit Exception Request') }}
             </button>
           </div>
@@ -249,6 +256,7 @@ const props = defineProps({
   vendors:       { type: Array, default: () => [] },
   businessUnits: { type: Array, default: () => [] },
   types:         { type: Object, required: true },
+  exception:     { type: Object, default: null }, // set when editing a draft
 })
 
 const currentStep = ref(0)
@@ -258,17 +266,20 @@ const stepError   = ref('')
 // Local date (toISOString() is UTC and can be "yesterday" around midnight)
 const today = new Date().toLocaleDateString('en-CA')
 
+const isEdit = computed(() => !!props.exception)
+const existingControls = computed(() => props.exception?.controls ?? 0)
+
 const form = useForm({
-  type:                    '',
-  title:                   '',
-  business_justification:  '',
-  technical_justification: '',
-  asset_target_id:         '',
-  vendor_id:               '',
-  date_start:              today,
-  date_end:                '',
-  environment:             'prod',
-  business_unit_id:        '',
+  type:                    props.exception?.type ?? '',
+  title:                   props.exception?.title ?? '',
+  business_justification:  props.exception?.business_justification ?? '',
+  technical_justification: props.exception?.technical_justification ?? '',
+  asset_target_id:         props.exception?.asset_target_id ?? '',
+  vendor_id:               props.exception?.vendor_id ?? '',
+  date_start:              props.exception?.date_start ?? today,
+  date_end:                props.exception?.date_end ?? '',
+  environment:             props.exception?.environment ?? 'prod',
+  business_unit_id:        props.exception?.business_unit_id ?? '',
   compensating_controls:   [],
 })
 
@@ -331,7 +342,7 @@ const validateStep = () => {
   }
   if (currentStep.value === 2 && needsControls.value) {
     const complete = form.compensating_controls.filter(c => c.type && c.description?.length >= 10)
-    if (complete.length === 0) {
+    if (complete.length === 0 && existingControls.value === 0) {
       stepError.value = 'Add at least one compensating control (type + description of 10+ characters).'
       return false
     }
@@ -353,16 +364,22 @@ const validateStep = () => {
   return true
 }
 
-const handleSubmit = () => {
+const handleSubmit = () => send(true)
+
+const send = (submit) => {
   form
     .transform(data => ({
       ...data,
-      submit: true,
+      submit,
       // Only send fully filled controls, and only when they are relevant
       compensating_controls: needsControls.value
         ? data.compensating_controls.filter(c => c.type && c.description)
         : [],
     }))
-    .post(route('exceptions.store'))
+  if (isEdit.value) {
+    form.put(route('exceptions.update', props.exception.id))
+  } else {
+    form.post(route('exceptions.store'))
+  }
 }
 </script>

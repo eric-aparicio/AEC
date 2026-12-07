@@ -31,6 +31,12 @@ AEC is built as a **Majestic Monolith** using the following stack:
 - **Watchdog Scheduler:** Background process to monitor expiration SLAs, automatically escalate stalled reviews, and revoke expired exception privileges.
 - **Extensions:** Active exceptions can request a new end date; a manager or security reviewer decides (security re-approval once the tenant's extension limit is exceeded).
 - **Self-service sign-up:** Registering creates a new organization with the user as Tenant Admin and the default approval rules.
+- **Administration (Tenant Admin):** manage users and roles, assets (owner, environment, data classification), vendors, business units and the approval rules (conditions, ordered steps, timeouts and quorum), within the plan limits.
+- **Quorum steps:** a step can require N different approvers of a role (topped up with admins when needed); all must approve.
+- **E-mail notifications:** approvers of the current step, delegated/escalated approvers, security on break-glass, and the requester on approval, rejection, revocation, extensions and expiry. Every attempt is logged in `notification_logs`.
+- **Break-glass 24h SLA:** an unreviewed activation is flagged in the audit trail and alerted to security and admins after 24h.
+- **Evidence attachments:** upload files (PDF, images, Office, CSV/TXT, ZIP up to 10 MB), optionally private or linked to a control; SHA-256 recorded in the audit log.
+- **Drafts and risk override:** drafts can be saved, edited and deleted; security can adjust a risk score with a justification, which re-evaluates the approval flow without losing decision history.
 
 ---
 
@@ -72,6 +78,14 @@ AEC is built as a **Majestic Monolith** using the following stack:
    php artisan aec:watchdog
    ```
 
+### Production notes
+- **Scheduler:** the watchdog runs hourly through Laravel's scheduler. Add this cron entry on the server:
+  ```
+  * * * * * cd /path/to/aec && php artisan schedule:run >> /dev/null 2>&1
+  ```
+- **E-mail:** set `MAIL_MAILER`, `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD` and `MAIL_FROM_ADDRESS` in `.env` (the default `log` mailer writes e-mails to `storage/logs/laravel.log`). `APP_URL` must be the public URL so links in e-mails work.
+- **Attachments** are stored on the private `local` disk (`storage/app/private`); include it in backups.
+
 6. **Run the test suite:**
    ```bash
    php artisan test
@@ -91,6 +105,7 @@ The database seeder provisions a demo tenant (**Acme Corp Demo**) with a populat
 | **Tenant Admin** | `admin@acme.local` | `password` |
 | **Manager** | `manager@acme.local` | `password` |
 | **Security Reviewer** | `security@acme.local` | `password` |
+| **Security Reviewer (2nd, quorum)** | `security2@acme.local` | `password` |
 | **Auditor** | `auditor@acme.local` | `password` |
 | **Requester** | `requester@acme.local` | `password` |
 | **Asset Owner** | `assetowner@acme.local` | `password` |

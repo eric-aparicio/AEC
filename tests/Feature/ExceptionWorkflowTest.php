@@ -10,7 +10,12 @@ use App\Models\Tenant;
 use App\Models\User;
 use App\Models\Vendor;
 use App\Services\TenantProvisioner;
+use App\Models\NotificationLog;
+use App\Notifications\ExceptionEvent;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -544,5 +549,250 @@ class ExceptionWorkflowTest extends TestCase
 
         $this->assertSame('rejected', $exception->fresh()->state);
         $this->assertSame(0, $exception->approvalSteps()->where('state', 'pending')->count());
+    }
+
+    // -----------------------------------------------------------------------
+    // Quorum
+    // -----------------------------------------------------------------------
+
+    /**
+     * access_elevation(20) + prod(25) + pii asset(20) + 14d(5) + vendor(10) = 80 → critical
+     */
+    protected function criticalPayload(): array
+    {
+        $asset  = Asset::allTenants()->create(['tenant_id' => $this->tenant->id, 'type' => 'database', 'name' => 'CRM DB',
+            'criticality' => 'critical', 'environment' => 'prod', 'owner_id' => $this->owner->id,
+            'attributes' => ['data_classification' => 'pii'], 'is_active' => true]);
+        $vendor = Vendor::allTenants()->create(['tenant_id' => $this->tenant->id, 'name' => 'Contoso', 'is_active' => true]);
+
+        return [
+            'environment'           => 'prod',
+            'asset_target_id'       => $asset->id,
+            'vendor_id'             => $vendor->id,
+            'compensating_controls' => [['type' => 'monitoring', 'description' => 'Session recording enabled']],
+        ];
+    }
+
+    public function test_critical_request_requires_a_quorum_of_two_distinct_approvers(): void
+    {
+        $exception = $this->createAs($this->requester, $this->criticalPayload());
+        $this->assertSame('critical', $exception->criticality);
+
+        // manager → asset owner → quorum (security + admin top-up) → admin
+        $orders = $exception->approvalSteps()->orderBy('step_order')->get()->groupBy('step_order');
+        $this->assertCount(4, $orders);
+        $quorum = $orders[3];
+        $this->assertCount(2, $quorum);
+        $this->assertEqualsCanonicalizing([$this->security->id, $this->admin->id], $quorum->pluck('approver_id')->all());
+
+        $this->decide($this->manager, $this->currentStep($exception), 'approve');
+        $this->decide($this->owner, $this->currentStep($exception), 'approve');
+
+        // Both quorum members can act in parallel
+        foreach ([$this->security, $this->admin] as $u) {
+            $this->actingAs($u)->get(route('approvals.index'))
+                 ->assertInertia(fn (Assert $p) => $p->has('pendingSteps', 1));
+        }
+
+        $control = $exception->compensatingControls()->first();
+        $this->actingAs($this->security)->post(route('exceptions.controls.verify', [$exception, $control]));
+
+        $securitySeat = $quorum->firstWhere('approver_id', $this->security->id);
+        $this->decide($this->security, $securitySeat, 'approve');
+        // One vote is not enough: the admin step has not started
+        $this->assertSame('awaiting_approval', $exception->fresh()->state);
+        $this->assertSame(3, $this->currentStep($exception)->step_order);
+
+        $adminSeat = $quorum->firstWhere('approver_id', $this->admin->id);
+        $this->decide($this->admin, $adminSeat, 'approve');
+        $this->assertSame(4, $this->currentStep($exception)->step_order);
+    }
+
+    public function test_quorum_that_cannot_be_staffed_blocks_submission_with_a_clear_message(): void
+    {
+        // Only the admin left besides the requester-manager: not enough for 2 seats
+        $this->security->update(['is_active' => false]);
+        $other = $this->makeUser('tenant_admin');
+        $other->update(['is_active' => false]);
+
+        $this->actingAs($this->requester)
+             ->post(route('exceptions.store'), $this->payload($this->criticalPayload()))
+             ->assertSessionHas('error', fn ($m) => str_contains($m, 'quorum of 2'));
+    }
+
+    // -----------------------------------------------------------------------
+    // Notifications
+    // -----------------------------------------------------------------------
+
+    public function test_approvers_and_requester_are_notified_along_the_flow(): void
+    {
+        Notification::fake();
+
+        $exception = $this->createAs($this->requester);
+        Notification::assertSentTo($this->manager, ExceptionEvent::class, fn ($n) => $n->eventType === 'approval_pending');
+        Notification::assertNotSentTo($this->security, ExceptionEvent::class);
+
+        $this->decide($this->manager, $this->currentStep($exception), 'approve');
+        Notification::assertSentTo($this->security, ExceptionEvent::class, fn ($n) => $n->eventType === 'approval_pending');
+
+        $this->decide($this->security, $this->currentStep($exception), 'approve');
+        Notification::assertSentTo($this->requester, ExceptionEvent::class, fn ($n) => $n->eventType === 'request_approved');
+
+        $this->assertSame(3, NotificationLog::allTenants()->where('status', 'sent')->count());
+    }
+
+    public function test_notification_mail_renders_with_a_link_to_the_exception(): void
+    {
+        $exception = $this->createAs($this->requester);
+        $mail = (new ExceptionEvent($exception, 'approval_pending', 'Your approval is required', ['Line']))->toMail($this->manager);
+
+        $this->assertStringContainsString($exception->human_readable_id, $mail->subject);
+        $this->assertSame(route('exceptions.show', $exception->id), $mail->actionUrl);
+    }
+
+    public function test_failed_action_sends_no_notification(): void
+    {
+        Notification::fake();
+        // High risk without controls: the submission is rolled back
+        $this->actingAs($this->requester)->post(route('exceptions.store'), $this->payload(['environment' => 'prod']));
+
+        Notification::assertNothingSent();
+    }
+
+    // -----------------------------------------------------------------------
+    // Break-glass SLA
+    // -----------------------------------------------------------------------
+
+    public function test_unreviewed_break_glass_is_flagged_once_after_24_hours(): void
+    {
+        Notification::fake();
+        $exception = $this->createAs($this->requester, ['type' => 'break_glass', 'environment' => 'prod']);
+        Notification::assertSentTo($this->security, ExceptionEvent::class, fn ($n) => $n->eventType === 'break_glass_activated');
+        Auth::logout();
+
+        $this->travel(23)->hours();
+        $this->artisan('aec:watchdog');
+        $this->assertSame(0, AuditLog::allTenants()->where('action', 'break_glass_review_overdue')->count());
+
+        $this->travel(2)->hours();
+        $this->artisan('aec:watchdog');
+        $this->artisan('aec:watchdog'); // second run must not flag it again
+
+        $this->assertSame(1, AuditLog::allTenants()->where('action', 'break_glass_review_overdue')->where('entity_id', $exception->id)->count());
+        Notification::assertSentTo($this->admin, ExceptionEvent::class, fn ($n) => $n->eventType === 'break_glass_overdue');
+        $this->assertSame('approved', $exception->fresh()->state); // access is not cut automatically
+    }
+
+    // -----------------------------------------------------------------------
+    // Drafts
+    // -----------------------------------------------------------------------
+
+    public function test_drafts_can_be_edited_resubmitted_and_deleted(): void
+    {
+        $this->actingAs($this->requester)->post(route('exceptions.store'), $this->payload(['submit' => false]));
+        $draft = ExceptionRequest::firstOrFail();
+        $this->assertSame('draft', $draft->state);
+
+        $this->actingAs($this->requester)->get(route('exceptions.edit', $draft))
+             ->assertInertia(fn (Assert $p) => $p->component('Exceptions/Create')->where('exception.title', $draft->title));
+
+        // Edit to a production request: risk goes up and controls become required
+        $this->actingAs($this->requester)->put(route('exceptions.update', $draft), $this->payload([
+            'title' => 'Edited title', 'environment' => 'prod', 'submit' => false,
+        ]))->assertSessionHas('success');
+        $draft->refresh();
+        $this->assertSame('Edited title', $draft->title);
+        $this->assertSame('high', $draft->criticality);
+        $this->assertTrue($draft->compensating_controls_required);
+
+        // Other users cannot edit it
+        $this->actingAs($this->manager)->put(route('exceptions.update', $draft), $this->payload())->assertForbidden();
+
+        // Delete: soft-deleted and audited
+        $this->actingAs($this->requester)->delete(route('exceptions.destroy', $draft))->assertRedirect(route('exceptions.index'));
+        $this->assertSoftDeleted($draft);
+        $this->assertTrue(AuditLog::allTenants()->where('entity_id', $draft->id)->where('action', 'deleted')->exists());
+    }
+
+    public function test_submitted_requests_cannot_be_edited_or_deleted(): void
+    {
+        $exception = $this->createAs($this->requester);
+
+        $this->actingAs($this->requester)->get(route('exceptions.edit', $exception))->assertForbidden();
+        $this->actingAs($this->requester)->delete(route('exceptions.destroy', $exception))->assertForbidden();
+    }
+
+    // -----------------------------------------------------------------------
+    // Manual risk override
+    // -----------------------------------------------------------------------
+
+    public function test_security_can_override_the_risk_and_the_flow_is_re_evaluated(): void
+    {
+        $exception = $this->createAs($this->requester); // medium: manager + security
+        $this->decide($this->manager, $this->currentStep($exception), 'approve');
+
+        $this->actingAs($this->requester)->post(route('exceptions.risk-override', $exception), [
+            'score' => 10, 'justification' => 'I think this is really low risk',
+        ])->assertForbidden();
+
+        $this->actingAs($this->security)->post(route('exceptions.risk-override', $exception), [
+            'score' => 70, 'justification' => 'Touches production secrets indirectly',
+        ])->assertSessionHas('success');
+
+        $exception->refresh();
+        $this->assertSame(70, $exception->effectiveRiskScore());
+        $this->assertSame('high', $exception->criticality);
+        $this->assertTrue($exception->compensating_controls_required);
+        $this->assertTrue($exception->riskAssessment->manual_override);
+
+        // History kept: decided step stays approved, old pending step superseded, new high-risk flow appended
+        $steps = $exception->approvalSteps()->orderBy('step_order')->get();
+        $this->assertSame('approved', $steps[0]->state);
+        $this->assertSame('skipped', $steps[1]->state);
+        $this->assertGreaterThan(2, $this->currentStep($exception)->step_order);
+        $this->assertTrue(AuditLog::verifyChain($this->tenant->id)['intact']);
+    }
+
+    // -----------------------------------------------------------------------
+    // Attachments
+    // -----------------------------------------------------------------------
+
+    public function test_evidence_can_be_uploaded_and_downloaded_with_privacy(): void
+    {
+        Storage::fake('local');
+        $exception = $this->createAs($this->requester);
+
+        $this->actingAs($this->requester)->post(route('exceptions.attachments.store', $exception), [
+            'file'    => UploadedFile::fake()->create('runbook.pdf', 120, 'application/pdf'),
+            'purpose' => 'evidence',
+        ])->assertSessionHas('success');
+
+        $this->actingAs($this->security)->post(route('exceptions.attachments.store', $exception), [
+            'file'       => UploadedFile::fake()->create('pentest.pdf', 50, 'application/pdf'),
+            'purpose'    => 'evidence',
+            'is_private' => true,
+        ])->assertSessionHas('success');
+
+        $public  = $exception->attachments()->where('filename', 'runbook.pdf')->firstOrFail();
+        $private = $exception->attachments()->where('filename', 'pentest.pdf')->firstOrFail();
+        Storage::disk('local')->assertExists($public->disk_path);
+
+        $this->actingAs($this->requester)->get(route('exceptions.attachments.show', [$exception, $public]))->assertOk();
+        $this->actingAs($this->requester)->get(route('exceptions.attachments.show', [$exception, $private]))->assertForbidden();
+        $this->actingAs($this->auditor)->get(route('exceptions.attachments.show', [$exception, $private]))->assertOk();
+
+        // The requester does not even see the private file listed
+        $this->actingAs($this->requester)->get(route('exceptions.show', $exception))
+             ->assertInertia(fn (Assert $p) => $p->has('exception.attachments', 1));
+
+        // Auditors are read-only; dangerous file types are refused
+        $this->actingAs($this->auditor)->post(route('exceptions.attachments.store', $exception), [
+            'file' => UploadedFile::fake()->create('x.pdf', 1), 'purpose' => 'evidence',
+        ])->assertForbidden();
+        $this->actingAs($this->requester)->post(route('exceptions.attachments.store', $exception), [
+            'file' => UploadedFile::fake()->create('evil.php', 1, 'application/x-php'), 'purpose' => 'evidence',
+        ])->assertSessionHasErrors('file');
+
+        $this->assertTrue(AuditLog::allTenants()->where('action', 'attachment_added')->exists());
     }
 }

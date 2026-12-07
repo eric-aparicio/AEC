@@ -40,6 +40,14 @@
         >
           Audit Log
         </NavItem>
+        <NavItem
+          v-if="user?.role === 'tenant_admin'"
+          :href="route('admin.users.index')"
+          :active="isActive('admin')"
+          icon="settings"
+        >
+          Administration
+        </NavItem>
         <NavItem :href="route('profile.edit')" :active="isActive('profile')" icon="user">
           Profile
         </NavItem>
