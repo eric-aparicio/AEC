@@ -18,9 +18,21 @@ class ProfileController extends Controller
      */
     public function edit(Request $request): Response
     {
+        $user    = $request->user();
+        $pending = $user->two_factor_secret && ! $user->two_factor_confirmed_at;
+
         return Inertia::render('Profile/Edit', [
-            'mustVerifyEmail' => $request->user() instanceof MustVerifyEmail,
+            'mustVerifyEmail' => $user instanceof MustVerifyEmail,
             'status' => session('status'),
+            'twoFactor' => [
+                'enabled'       => $user->hasTwoFactor(),
+                'required'      => (bool) ($user->tenant?->settings['require_two_factor'] ?? false),
+                'pending'       => (bool) $pending,
+                'secret'        => $pending ? $user->two_factor_secret : null,
+                'uri'           => $pending ? \App\Support\Totp::uri($user->two_factor_secret, $user->email, config('app.name')) : null,
+                'recoveryCodes' => session('recoveryCodes'),
+                'remaining'     => $user->hasTwoFactor() ? count($user->two_factor_recovery_codes ?? []) : null,
+            ],
         ]);
     }
 

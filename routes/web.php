@@ -65,6 +65,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::redirect('/', '/admin/users')->name('index');
         Route::get('/organization', [\App\Http\Controllers\Admin\OrganizationController::class, 'edit'])->name('organization.edit');
         Route::put('/organization', [\App\Http\Controllers\Admin\OrganizationController::class, 'update'])->name('organization.update');
+        Route::put('/organization/security', [\App\Http\Controllers\Admin\OrganizationController::class, 'updateSecurity'])->name('organization.security');
         foreach ([
             'users'          => \App\Http\Controllers\Admin\UserController::class,
             'assets'         => \App\Http\Controllers\Admin\AssetController::class,
@@ -91,6 +92,21 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/profile',    [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile',  [ProfileController::class, 'update'])->name('profile.update');
     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
+
+    // Two-factor sign-in settings
+    Route::post('/user/two-factor',                [\App\Http\Controllers\TwoFactorSettingsController::class, 'enable'])->name('two-factor.enable');
+    Route::post('/user/two-factor/confirm',        [\App\Http\Controllers\TwoFactorSettingsController::class, 'confirm'])->name('two-factor.confirm');
+    Route::post('/user/two-factor/recovery-codes', [\App\Http\Controllers\TwoFactorSettingsController::class, 'regenerateRecoveryCodes'])->name('two-factor.recovery-codes');
+    Route::delete('/user/two-factor',              [\App\Http\Controllers\TwoFactorSettingsController::class, 'disable'])->name('two-factor.disable');
 });
+
+// Language for visitors who are not signed in
+Route::post('/locale', function (\Illuminate\Http\Request $request) {
+    $request->validate(['locale' => ['required', \Illuminate\Validation\Rule::in(array_keys(\App\Http\Middleware\SetLocale::SUPPORTED))]]);
+    $request->session()->put('locale', $request->input('locale'));
+    $request->user()?->update(['locale' => $request->input('locale')]);
+
+    return back();
+})->name('locale.update');
 
 require __DIR__ . '/auth.php';

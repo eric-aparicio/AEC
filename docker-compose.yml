@@ -63,7 +63,9 @@ services:
     volumes:
       - mysql:/var/lib/mysql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      # TCP, not the socket: the image's temporary init server only listens
+      # on the socket, so a socket ping reports "healthy" too early.
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u aec -p\"$$MYSQL_PASSWORD\" --silent"]
       interval: 5s
       timeout: 5s
       retries: 30

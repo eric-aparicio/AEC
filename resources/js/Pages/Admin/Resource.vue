@@ -1,15 +1,15 @@
 <template>
   <AuthenticatedLayout>
     <template #header>
-      <h1 class="page-title">{{ resource.startsWith('platform.') ? 'Platform' : 'Administration' }} · {{ title }}</h1>
+      <h1 class="page-title">{{ resource.startsWith('platform.') ? t('Platform') : t('Administration') }} · {{ title }}</h1>
       <div class="topbar-actions">
-        <button v-if="canCreate" class="btn btn-primary" @click="openCreate">+ New {{ singular }}</button>
+        <button v-if="canCreate" class="btn btn-primary" @click="openCreate">{{ t('+ New :item', { item: singular }) }}</button>
       </div>
     </template>
 
     <AdminTabs v-if="resource.startsWith('admin.')" />
 
-    <div class="results-summary">{{ rows.length }} {{ title.toLowerCase() }}</div>
+    <div class="results-summary">{{ t(':count :items', { count: rows.length, items: title.toLowerCase() }) }}</div>
 
     <div class="table-container">
       <table class="data-table">
@@ -23,24 +23,24 @@
           <tr v-for="row in rows" :key="row.id">
             <td v-for="col in columns" :key="col.key">
               <span v-if="col.type === 'bool'" :class="row.display[col.key] ? 'badge-met' : 'badge-unmet'">
-                {{ row.display[col.key] ? 'Yes' : 'No' }}
+                {{ row.display[col.key] ? t('Yes') : t('No') }}
               </span>
               <span v-else-if="col.type === 'badge' && row.display[col.key]" class="badge badge-env">{{ row.display[col.key] }}</span>
               <span v-else>{{ row.display[col.key] ?? '—' }}</span>
             </td>
             <td class="text-right">
-              <button class="btn btn-xs btn-ghost" @click="openEdit(row)">Edit</button>
+              <button class="btn btn-xs btn-ghost" @click="openEdit(row)">{{ t('Edit') }}</button>
             </td>
           </tr>
           <tr v-if="rows.length === 0">
-            <td :colspan="columns.length + 1" class="empty-state">No {{ title.toLowerCase() }} yet.</td>
+            <td :colspan="columns.length + 1" class="empty-state">{{ t('No :items yet.', { items: title.toLowerCase() }) }}</td>
           </tr>
         </tbody>
       </table>
     </div>
 
     <Modal :show="showModal" @close="showModal = false">
-      <template #title>{{ editing ? 'Edit' : 'New' }} {{ singular }}</template>
+      <template #title>{{ editing ? t('Edit :item', { item: singular }) : t('New :item', { item: singular }) }}</template>
       <form @submit.prevent="save">
         <div v-for="field in fields" :key="field.key" class="form-group">
           <label v-if="field.type === 'checkbox'" class="form-label">
@@ -51,7 +51,7 @@
               {{ field.label }} <span v-if="field.required" class="required">*</span>
             </label>
             <select v-if="field.type === 'select'" :id="'f-' + field.key" v-model="form[field.key]" class="form-select" :required="field.required">
-              <option :value="null">{{ field.required ? 'Select…' : '— None —' }}</option>
+              <option :value="null">{{ field.required ? t('Select…') : t('— None —') }}</option>
               <option v-for="opt in field.options" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
             </select>
             <textarea v-else-if="field.type === 'textarea'" :id="'f-' + field.key" v-model="form[field.key]" rows="3" class="form-textarea" />
@@ -69,9 +69,9 @@
           <div v-if="form.errors[field.key]" class="field-error">{{ form.errors[field.key] }}</div>
         </div>
         <div class="modal-actions">
-          <button type="button" class="btn btn-ghost" @click="showModal = false">Cancel</button>
+          <button type="button" class="btn btn-ghost" @click="showModal = false">{{ t('Cancel') }}</button>
           <button type="submit" class="btn btn-primary" :disabled="form.processing">
-            {{ form.processing ? 'Saving…' : 'Save' }}
+            {{ form.processing ? t('Saving…') : t('Save') }}
           </button>
         </div>
       </form>
@@ -85,6 +85,7 @@ import { useForm } from '@inertiajs/vue3'
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue'
 import AdminTabs from '@/Components/AdminTabs.vue'
 import Modal from '@/Components/Modal.vue'
+import { t } from '@/i18n.js'
 
 const props = defineProps({
   title:    { type: String, required: true },

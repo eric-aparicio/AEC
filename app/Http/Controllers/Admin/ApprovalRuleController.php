@@ -44,7 +44,7 @@ class ApprovalRuleController extends Controller
     {
         $tenant = Auth::user()->tenant;
         if ($tenant->max_approval_rules && ApprovalRule::count() >= $tenant->max_approval_rules) {
-            throw new WorkflowException("Your plan allows up to {$tenant->max_approval_rules} approval rules.");
+            throw new WorkflowException(__('Your plan allows up to :max approval rules.', ['max' => $tenant->max_approval_rules]));
         }
 
         $rule = new ApprovalRule([
@@ -55,7 +55,7 @@ class ApprovalRuleController extends Controller
 
         $this->audit($rule, 'created', null, $rule->only('name', 'priority', 'is_active', 'conditions', 'steps_config'));
 
-        return back()->with('success', 'Approval rule created.');
+        return back()->with('success', __('Approval rule created.'));
     }
 
     public function update(Request $request, ApprovalRule $rule)
@@ -65,7 +65,7 @@ class ApprovalRuleController extends Controller
 
         $this->audit($rule, 'updated', $old, $rule->only('name', 'priority', 'is_active', 'conditions', 'steps_config'));
 
-        return back()->with('success', 'Approval rule updated.');
+        return back()->with('success', __('Approval rule updated.'));
     }
 
     public function destroy(ApprovalRule $rule)
@@ -73,7 +73,7 @@ class ApprovalRuleController extends Controller
         $rule->delete(); // soft delete: kept for audit history
         $this->audit($rule, 'deleted', $rule->only('name', 'priority'), null);
 
-        return back()->with('success', 'Approval rule deleted.');
+        return back()->with('success', __('Approval rule deleted.'));
     }
 
     protected function validated(Request $request): array

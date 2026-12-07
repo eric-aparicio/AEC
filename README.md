@@ -33,7 +33,7 @@ AEC is built as a **Majestic Monolith** using the following stack:
 - **Self-service sign-up:** Registering creates a new organization with the user as Tenant Admin and the default approval rules.
 - **Administration (Tenant Admin):** manage users and roles, assets (owner, environment, data classification), vendors, business units and the approval rules (conditions, ordered steps, timeouts and quorum), within the plan limits.
 - **Quorum steps:** a step can require N different approvers of a role (topped up with admins when needed); all must approve.
-- **E-mail notifications:** approvers of the current step, delegated/escalated approvers, security on break-glass, and the requester on approval, rejection, revocation, extensions and expiry. Every attempt is logged in `notification_logs`.
+- **E-mail notifications (queued):** approvers of the current step, delegated/escalated approvers, security on break-glass, and the requester on approval, rejection, revocation, extensions and expiry. E-mails are sent by the queue worker (retried 3 times); every message is logged in `notification_logs` as queued, sent or failed.
 - **Break-glass 24h SLA:** an unreviewed activation is flagged in the audit trail and alerted to security and admins after 24h.
 - **Evidence attachments:** upload files (PDF, images, Office, CSV/TXT, ZIP up to 10 MB), optionally private or linked to a control; SHA-256 recorded in the audit log.
 - **Watchers and tags:** the requester (or security/admin) can add colleagues as watchers, who can view the exception and receive its notifications; requests can be tagged (e.g. `pci`, `sox`) and the list filtered by tag.
@@ -43,6 +43,10 @@ AEC is built as a **Majestic Monolith** using the following stack:
 - **Account lifecycle:** deactivated users and suspended organizations cannot sign in and their open sessions are ended; last sign-in is recorded and shown in the users list; users can carry an external (HR/IdP) ID.
 - **Data retention (GDPR):** `php artisan aec:retention` (daily) anonymizes the free text and deletes the attachments of finished exceptions older than the retention period, and pseudonymizes users deleted more than 30 days ago. The audit log is kept intact. Use `--dry-run` to preview.
 - **Platform administration:** `php artisan aec:platform-admin you@example.com` creates (or promotes) a platform administrator, who manages every organization's plan, limits and suspension at `/platform/tenants`.
+- **Two-factor authentication (TOTP):** any user can turn it on from their profile (QR code for Microsoft/Google Authenticator, 1Password, Authy…) and gets 8 single-use recovery codes. An organization can make it mandatory; users without it are sent to their profile until they set it up.
+- **Single sign-on (OIDC):** organizations can sign in through their identity provider (Microsoft Entra ID, Google Workspace, Okta, Keycloak…) with the authorization-code flow (PKCE, state, nonce, signed ID token). Optional automatic account creation for allowed e-mail domains, and an option to make SSO the only way to sign in (tenant admins keep password access as a fallback).
+- **Spanish and English:** the interface and the e-mails are available in both. The language is chosen from the user's profile, then the organization's default, then the browser.
+- **Mobile friendly:** the layout adapts to phones and tablets (collapsible menu, scrollable tables).
 - **Drafts and risk override:** drafts can be saved, edited and deleted; security can adjust a risk score with a justification, which re-evaluates the approval flow without losing decision history.
 
 ---
@@ -61,7 +65,7 @@ AEC is built as a **Majestic Monolith** using the following stack:
    cp .env.example .env
    php artisan key:generate
    ```
-   *Make sure your database connection (MySQL) is properly configured in `.env`.*
+   *SQLite works out of the box; for MySQL 8 set `DB_CONNECTION=mysql` and the `DB_*` values in `.env`.*
 
 3. **Database Migration & Seeding:**
    The project includes a robust seeder for demonstrating the workflows right away.
@@ -75,10 +79,12 @@ AEC is built as a **Majestic Monolith** using the following stack:
    # Or for active development: npm run dev
    ```
 
-5. **Run the Application & Watchdog:**
-   Serve the application via your preferred local environment (e.g. WAMP, Laravel Valet, or Artisan).
+5. **Run the Application, queue worker & Watchdog:**
    ```bash
+   composer dev   # web server, queue worker, logs and Vite together
+   # or separately:
    php artisan serve
+   php artisan queue:work --tries=3   # sends the e-mails
    ```
    To test background timeout and expiration evaluations:
    ```bash
@@ -93,11 +99,25 @@ AEC is built as a **Majestic Monolith** using the following stack:
 - **E-mail:** set `MAIL_MAILER`, `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD` and `MAIL_FROM_ADDRESS` in `.env` (the default `log` mailer writes e-mails to `storage/logs/laravel.log`). `APP_URL` must be the public URL so links in e-mails work.
 - **Attachments** are stored on the private `local` disk (`storage/app/private`); include it in backups.
 
+- **Queue worker:** e-mails are queued. Keep `php artisan queue:work --tries=3` running (Supervisor, systemd or the Docker `worker` service).
+- **Single sign-on:** in *Organization → Sign-in security*, enter the provider's issuer URL, client ID and secret. Register this redirect URI at the provider: `APP_URL/sso/callback` (shown on that page). Users then pick *Sign in with SSO* on the login page and enter their work e-mail.
+
+### Docker
+```bash
+cp .env.example .env    # set APP_KEY (php artisan key:generate --show), APP_URL, MAIL_* and DB_PASSWORD
+docker compose up -d --build
+docker compose exec app php artisan aec:platform-admin you@example.com
+```
+The stack runs the web app (port 8080, migrations run on start), a queue worker, the scheduler and MySQL 8.4.
+
+### Continuous integration
+`.github/workflows/tests.yml` runs the test suite on SQLite and on MySQL 8.4, and builds and smoke-tests the Docker stack on every push and pull request.
+
 6. **Run the test suite:**
    ```bash
    php artisan test
    ```
-   Feature tests cover the full lifecycle (approval order, rejection, self-approval, compensating controls, break-glass, revoke, extensions, closure, watchdog, tenant isolation and audit-log integrity) plus administration, watchers, tags, archiving, periodic review, data retention, platform administration and the role dashboards. They use in-memory SQLite and do not need a Vite build.
+   Feature tests cover the full lifecycle (approval order, rejection, self-approval, compensating controls, break-glass, revoke, extensions, closure, watchdog, tenant isolation and audit-log integrity) plus administration, watchers, tags, archiving, periodic review, data retention, platform administration, the role dashboards, two-factor authentication, single sign-on (against a simulated identity provider) and languages. They use in-memory SQLite (or MySQL: `DB_CONNECTION=mysql DB_DATABASE=aec_test php artisan test`) and do not need a Vite build.
 
 > Requires PHP 8.3 – 8.5 (the locked dependencies do not install on PHP 8.6 yet).
 
@@ -105,7 +125,7 @@ AEC is built as a **Majestic Monolith** using the following stack:
 
 ## 🔑 Demo Credentials
 
-The database seeder provisions a demo tenant (**Acme Corp Demo**) with a populated set of users mirroring a real-world enterprise structure. 
+The database seeder provisions a demo tenant (**Acme Corp Demo**, in Spanish) with a populated set of users mirroring a real-world enterprise structure. Users can switch to English from their profile or the login page.
 
 | Role | Email | Password |
 |------|-------|----------|

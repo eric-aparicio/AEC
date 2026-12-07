@@ -1,8 +1,8 @@
 <script setup>
 import { computed } from 'vue';
 import GuestLayout from '@/Layouts/GuestLayout.vue';
-import PrimaryButton from '@/Components/PrimaryButton.vue';
 import { Head, Link, useForm } from '@inertiajs/vue3';
+import { t } from '@/i18n.js';
 
 const props = defineProps({
     status: {
@@ -23,39 +23,30 @@ const verificationLinkSent = computed(
 
 <template>
     <GuestLayout>
-        <Head title="Email Verification" />
+        <Head :title="t('E-mail verification')" />
 
-        <div class="mb-4 text-sm text-gray-600">
-            Thanks for signing up! Before getting started, could you verify your
-            email address by clicking on the link we just emailed to you? If you
-            didn't receive the email, we will gladly send you another.
+        <div v-if="verificationLinkSent" class="flash flash-success" style="margin-bottom: 20px;">
+            <span>{{ t('A new verification link has been sent to the e-mail address you provided during registration.') }}</span>
         </div>
 
-        <div
-            class="mb-4 text-sm font-medium text-green-600"
-            v-if="verificationLinkSent"
-        >
-            A new verification link has been sent to the email address you
-            provided during registration.
-        </div>
+        <form @submit.prevent="submit" class="auth-form">
+            <h2 class="form-title" style="margin-bottom: 8px; font-size: 20px; font-weight: 600;">{{ t('Verify your e-mail address') }}</h2>
+            <p class="text-muted-sm" style="margin-bottom: 20px;">
+                {{ t("Thanks for signing up! Before getting started, please verify your e-mail address by clicking the link we just sent you. If you didn't receive the e-mail, we will gladly send you another.") }}
+            </p>
 
-        <form @submit.prevent="submit">
-            <div class="mt-4 flex items-center justify-between">
-                <PrimaryButton
-                    :class="{ 'opacity-25': form.processing }"
-                    :disabled="form.processing"
-                >
-                    Resend Verification Email
-                </PrimaryButton>
+            <button
+                type="submit"
+                class="btn btn-primary"
+                style="width: 100%; justify-content: center;"
+                :disabled="form.processing"
+            >
+                {{ t('Resend verification e-mail') }}
+            </button>
 
-                <Link
-                    :href="route('logout')"
-                    method="post"
-                    as="button"
-                    class="rounded-md text-sm text-gray-600 underline hover:text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
-                    >Log Out</Link
-                >
-            </div>
+            <p class="text-muted-sm" style="margin-top: 16px; text-align: center;">
+                <Link :href="route('logout')" method="post" as="button" class="link-id">{{ t('Log out') }}</Link>
+            </p>
         </form>
     </GuestLayout>
 </template>

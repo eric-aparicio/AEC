@@ -2,6 +2,8 @@
   <span class="badge" :class="badgeClass">{{ label }}</span>
 </template>
 <script setup>
+import { computed } from 'vue'
+import { t } from '@/i18n.js'
 const props = defineProps({ state: String })
 const map = {
   draft:               'badge-state-draft',
@@ -20,14 +22,14 @@ const map = {
   revoked:             'badge-state-rejected',
   archived:            'badge-state-archived',
 }
-const labels = {
-  draft: 'Draft', submitted: 'Submitted', under_review: 'Under Review',
-  awaiting_approval: 'Awaiting Approval', approved: 'Approved',
-  expiring_soon: 'Expiring Soon', extension_requested: 'Extension Requested',
-  extension_approved: 'Extension Approved', extension_rejected: 'Ext. Rejected',
-  expired: 'Expired', pending_closure: 'Pending Closure',
-  closed: 'Closed', rejected: 'Rejected', revoked: 'Revoked', archived: 'Archived',
-}
+const labels = () => ({
+  draft: t('Draft'), submitted: t('Submitted'), under_review: t('Under Review'),
+  awaiting_approval: t('Awaiting Approval'), approved: t('Approved'),
+  expiring_soon: t('Expiring Soon'), extension_requested: t('Extension Requested'),
+  extension_approved: t('Extension Approved'), extension_rejected: t('Ext. Rejected'),
+  expired: t('Expired'), pending_closure: t('Pending Closure'),
+  closed: t('Closed'), rejected: t('Rejected'), revoked: t('Revoked'), archived: t('Archived'),
+})
 const badgeClass = map[props.state] ?? 'badge-state-draft'
-const label = labels[props.state] ?? props.state
+const label = computed(() => labels()[props.state] ?? props.state)
 </script>

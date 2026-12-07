@@ -56,7 +56,7 @@ class ApprovalEngine
         if (empty($steps)) {
             $adminId = $this->findFirstUserByRole($exception->tenant_id, User::ROLE_TENANT_ADMIN, $exception->requester_id);
             if (! $adminId) {
-                throw new WorkflowException('No eligible approvers exist in this organization for this request. Ask your administrator to add approvers.');
+                throw new WorkflowException(__('No eligible approvers exist in this organization for this request. Ask your administrator to add approvers.'));
             }
             $steps[] = ['approver_type' => 'role', 'approver_id' => $adminId, 'group_id' => User::ROLE_TENANT_ADMIN, 'timeout_hours' => 48];
         }
@@ -107,10 +107,11 @@ class ApprovalEngine
         }
 
         if (count($ids) < $needed) {
-            $label = str_replace('_', ' ', $role);
-            throw new WorkflowException(
-                "The approval rule requires a quorum of {$needed} {$label}s, but only " . count($ids) . ' eligible approver(s) exist. Ask your administrator to add approvers.'
-            );
+            throw new WorkflowException(__('The approval rule requires a quorum of :needed (:role), but only :count eligible approver(s) exist. Ask your administrator to add approvers.', [
+                'needed' => $needed,
+                'role'   => __(ucfirst(str_replace('_', ' ', $role))),
+                'count'  => count($ids),
+            ]));
         }
 
         return $ids;
@@ -285,18 +286,18 @@ class ApprovalEngine
         ?string      $comment = null
     ): string {
         if ($step->state !== ApprovalStep::STATE_PENDING) {
-            throw new WorkflowException('This approval step has already been decided.');
+            throw new WorkflowException(__('This approval step has already been decided.'));
         }
 
         $exception = $step->exceptionRequest;
 
         // CRITICAL RULE: Requester cannot approve their own request
         if ($decidedBy->id === $exception->requester_id) {
-            throw new WorkflowException('Self-approval is prohibited. A requester cannot approve their own exception request.');
+            throw new WorkflowException(__('Self-approval is prohibited. A requester cannot approve their own exception request.'));
         }
 
         if ($exception->state !== ExceptionRequest::STATE_AWAITING_APPROVAL) {
-            throw new WorkflowException('This exception is not awaiting approval.');
+            throw new WorkflowException(__('This exception is not awaiting approval.'));
         }
 
         $earlierPending = $exception->approvalSteps()
@@ -304,7 +305,7 @@ class ApprovalEngine
             ->where('state', ApprovalStep::STATE_PENDING)
             ->exists();
         if ($earlierPending) {
-            throw new WorkflowException('Previous approval steps must be decided first.');
+            throw new WorkflowException(__('Previous approval steps must be decided first.'));
         }
 
         $isLastStep = ! $exception->approvalSteps()
@@ -317,7 +318,7 @@ class ApprovalEngine
         if ($decision === 'approve' && $isLastStep
             && $exception->requiresCompensatingControls() && ! $exception->compensating_controls_met) {
             throw new WorkflowException(
-                'Cannot approve: this exception requires verified compensating controls (risk level High/Critical).'
+                __('Cannot approve: this exception requires verified compensating controls (risk level High/Critical).')
             );
         }
 

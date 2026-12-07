@@ -41,7 +41,7 @@ class ExceptionRequestService
                 ExceptionRequest::STATE_REVOKED, ExceptionRequest::STATE_ARCHIVED, ExceptionRequest::STATE_EXPIRED,
             ])->count();
         if ($tenant->max_active_exceptions && $open >= $tenant->max_active_exceptions) {
-            throw new WorkflowException("Your plan allows up to {$tenant->max_active_exceptions} open exceptions.");
+            throw new WorkflowException(__('Your plan allows up to :max open exceptions.', ['max' => $tenant->max_active_exceptions]));
         }
 
         return DB::transaction(function () use ($data, $requester) {
@@ -120,7 +120,7 @@ class ExceptionRequestService
     public function update(ExceptionRequest $exception, array $data, User $actor): ExceptionRequest
     {
         if ($exception->state !== ExceptionRequest::STATE_DRAFT) {
-            throw new WorkflowException('Only drafts can be edited.');
+            throw new WorkflowException(__('Only drafts can be edited.'));
         }
 
         return DB::transaction(function () use ($exception, $data, $actor) {
@@ -168,7 +168,7 @@ class ExceptionRequestService
     public function delete(ExceptionRequest $exception, User $actor): void
     {
         if ($exception->state !== ExceptionRequest::STATE_DRAFT) {
-            throw new WorkflowException('Only drafts can be deleted. Submitted requests must be revoked instead.');
+            throw new WorkflowException(__('Only drafts can be deleted. Submitted requests must be revoked instead.'));
         }
 
         DB::transaction(function () use ($exception, $actor) {
@@ -192,13 +192,13 @@ class ExceptionRequestService
     public function overrideRisk(ExceptionRequest $exception, User $actor, int $score, string $justification): ExceptionRequest
     {
         if ($exception->is_break_glass) {
-            throw new WorkflowException('Break-glass exceptions always have maximum risk.');
+            throw new WorkflowException(__('Break-glass exceptions always have maximum risk.'));
         }
         if (! in_array($exception->state, [ExceptionRequest::STATE_DRAFT, ExceptionRequest::STATE_AWAITING_APPROVAL], true)) {
-            throw new WorkflowException('The risk can only be adjusted before the exception is approved.');
+            throw new WorkflowException(__('The risk can only be adjusted before the exception is approved.'));
         }
         if ($actor->id === $exception->requester_id) {
-            throw new WorkflowException('The requester cannot adjust the risk of their own request.');
+            throw new WorkflowException(__('The requester cannot adjust the risk of their own request.'));
         }
 
         return DB::transaction(function () use ($exception, $actor, $score, $justification) {
@@ -309,7 +309,7 @@ class ExceptionRequestService
 
         if ($exception->requiresCompensatingControls() && $exception->compensatingControls()->doesntExist()) {
             throw new WorkflowException(
-                'High/Critical risk exceptions must propose at least one compensating control before submission.'
+                __('High/Critical risk exceptions must propose at least one compensating control before submission.')
             );
         }
 
@@ -398,13 +398,13 @@ class ExceptionRequestService
     public function delegate(ApprovalStep $step, User $actor, User $delegatee, ?string $comment = null): ApprovalStep
     {
         if ($delegatee->id === $actor->id) {
-            throw new WorkflowException('You cannot delegate a step to yourself.');
+            throw new WorkflowException(__('You cannot delegate a step to yourself.'));
         }
         if ($delegatee->tenant_id !== $actor->tenant_id || ! $delegatee->is_active || ! $delegatee->canApprove()) {
-            throw new WorkflowException('The selected user cannot approve exception requests.');
+            throw new WorkflowException(__('The selected user cannot approve exception requests.'));
         }
         if ($delegatee->id === $step->exceptionRequest->requester_id) {
-            throw new WorkflowException('A step cannot be delegated to the requester of the exception.');
+            throw new WorkflowException(__('A step cannot be delegated to the requester of the exception.'));
         }
         // Quorum: the same person cannot hold two seats of the same step
         $alreadyInStep = ApprovalStep::where('exception_request_id', $step->exception_request_id)
@@ -413,7 +413,7 @@ class ExceptionRequestService
             ->whereIn('state', [ApprovalStep::STATE_PENDING, ApprovalStep::STATE_APPROVED])
             ->exists();
         if ($alreadyInStep) {
-            throw new WorkflowException('The selected user is already an approver of this step.');
+            throw new WorkflowException(__('The selected user is already an approver of this step.'));
         }
 
         return DB::transaction(function () use ($step, $actor, $delegatee, $comment) {
@@ -446,7 +446,7 @@ class ExceptionRequestService
                 newValue:   ['step' => $step->step_order, 'delegated_to' => $delegatee->id, 'delegatee_name' => $delegatee->name, 'reason' => $comment],
             );
 
-            $this->notifier->stepAssigned($step->exceptionRequest, $delegatee, "{$actor->name} delegated an approval step to you.");
+            $this->notifier->stepAssigned($step->exceptionRequest, $delegatee, [':name delegated an approval step to you.', ['name' => $actor->name]]);
 
             return $newStep;
         });
@@ -485,10 +485,10 @@ class ExceptionRequestService
     public function reviewBreakGlass(ExceptionRequest $exception, User $actor, bool $incident, string $notes): ExceptionRequest
     {
         if (! $exception->needsBreakGlassReview()) {
-            throw new WorkflowException('This exception has no pending break-glass review.');
+            throw new WorkflowException(__('This exception has no pending break-glass review.'));
         }
         if ($actor->id === $exception->requester_id) {
-            throw new WorkflowException('The requester cannot review their own break-glass activation.');
+            throw new WorkflowException(__('The requester cannot review their own break-glass activation.'));
         }
 
         return DB::transaction(function () use ($exception, $actor, $incident, $notes) {
@@ -518,7 +518,7 @@ class ExceptionRequestService
     public function addControl(ExceptionRequest $exception, User $actor, array $data): CompensatingControl
     {
         if ($exception->isTerminal() || in_array($exception->state, [ExceptionRequest::STATE_REJECTED, ExceptionRequest::STATE_EXPIRED], true)) {
-            throw new WorkflowException('Controls cannot be added to a finished exception.');
+            throw new WorkflowException(__('Controls cannot be added to a finished exception.'));
         }
 
         return DB::transaction(function () use ($exception, $actor, $data) {
@@ -550,10 +550,10 @@ class ExceptionRequestService
         $exception = $control->exceptionRequest;
 
         if ($control->status === CompensatingControl::STATUS_VERIFIED) {
-            throw new WorkflowException('This control is already verified.');
+            throw new WorkflowException(__('This control is already verified.'));
         }
         if ($actor->id === $exception->requester_id) {
-            throw new WorkflowException('The requester cannot verify their own compensating controls.');
+            throw new WorkflowException(__('The requester cannot verify their own compensating controls.'));
         }
 
         return DB::transaction(function () use ($control, $exception, $actor) {
@@ -589,7 +589,7 @@ class ExceptionRequestService
     public function revoke(ExceptionRequest $exception, User $actor, string $reason): ExceptionRequest
     {
         if (! $exception->canBeRevoked()) {
-            throw new WorkflowException("An exception in state '{$exception->state}' cannot be revoked.");
+            throw new WorkflowException(__('An exception in state ":state" cannot be revoked.', ['state' => __(ucfirst(str_replace('_', ' ', $exception->state)))]));
         }
 
         return DB::transaction(function () use ($exception, $actor, $reason) {
@@ -633,7 +633,7 @@ class ExceptionRequestService
         $this->assertTransition($exception, ExceptionRequest::STATE_CLOSED);
 
         if ($exception->requiresCompensatingControls() && empty($closureEvidence)) {
-            throw new WorkflowException('Closure evidence is required for High/Critical exceptions.');
+            throw new WorkflowException(__('Closure evidence is required for High/Critical exceptions.'));
         }
 
         return DB::transaction(function () use ($exception, $actor, $closureEvidence) {
@@ -668,16 +668,16 @@ class ExceptionRequestService
     public function requestExtension(ExceptionRequest $exception, User $actor, array $data): ExtensionRequest
     {
         if (! in_array($exception->state, [ExceptionRequest::STATE_APPROVED, ExceptionRequest::STATE_EXPIRING_SOON], true)) {
-            throw new WorkflowException('Extensions can only be requested for active exceptions.');
+            throw new WorkflowException(__('Extensions can only be requested for active exceptions.'));
         }
 
         $newEnd = Carbon::parse($data['new_date_end'])->startOfDay();
         if ($newEnd->lte($exception->date_end)) {
-            throw new WorkflowException('The new end date must be later than the current end date.');
+            throw new WorkflowException(__('The new end date must be later than the current end date.'));
         }
         if ($exception->type === ExceptionRequest::TYPE_SHADOW_IT
             && $exception->date_start->diffInDays($newEnd) > 90) {
-            throw new WorkflowException('Shadow IT exceptions cannot exceed 90 days in total.');
+            throw new WorkflowException(__('Shadow IT exceptions cannot exceed 90 days in total.'));
         }
 
         return DB::transaction(function () use ($exception, $actor, $data, $newEnd) {
@@ -719,13 +719,13 @@ class ExceptionRequestService
 
         if ($extension->state !== ExtensionRequest::STATE_PENDING
             || $exception->state !== ExceptionRequest::STATE_EXTENSION_REQUESTED) {
-            throw new WorkflowException('This extension request has already been decided.');
+            throw new WorkflowException(__('This extension request has already been decided.'));
         }
         if ($actor->id === $exception->requester_id || $actor->id === $extension->requested_by) {
-            throw new WorkflowException('You cannot decide on your own extension request.');
+            throw new WorkflowException(__('You cannot decide on your own extension request.'));
         }
         if ($extension->is_reapproval_required && ! $actor->hasRole(User::ROLE_SECURITY_REVIEWER, User::ROLE_TENANT_ADMIN)) {
-            throw new WorkflowException('The extension limit was exceeded: a Security Reviewer must re-approve it.');
+            throw new WorkflowException(__('The extension limit was exceeded: a Security Reviewer must re-approve it.'));
         }
 
         return DB::transaction(function () use ($extension, $exception, $actor, $decision, $comment) {
@@ -829,10 +829,10 @@ class ExceptionRequestService
     public function confirmPeriodicReview(ExceptionRequest $exception, User $actor, string $notes): ExceptionRequest
     {
         if (! in_array($exception->state, [ExceptionRequest::STATE_APPROVED, ExceptionRequest::STATE_EXPIRING_SOON], true)) {
-            throw new WorkflowException('Only active exceptions can be reviewed.');
+            throw new WorkflowException(__('Only active exceptions can be reviewed.'));
         }
         if ($actor->id === $exception->requester_id) {
-            throw new WorkflowException('The requester cannot review their own exception.');
+            throw new WorkflowException(__('The requester cannot review their own exception.'));
         }
 
         return DB::transaction(function () use ($exception, $actor, $notes) {
@@ -861,9 +861,9 @@ class ExceptionRequestService
     protected function assertTransition(ExceptionRequest $exception, string $targetState): void
     {
         if (! $exception->canTransitionTo($targetState)) {
-            throw new WorkflowException(
-                "Transition from '{$exception->state}' to '{$targetState}' is not allowed."
-            );
+            throw new WorkflowException(__('This action is not allowed while the exception is ":state".', [
+                'state' => __(ucfirst(str_replace('_', ' ', $exception->state))),
+            ]));
         }
     }
 
@@ -871,7 +871,7 @@ class ExceptionRequestService
     {
         // Only the requester (or a tenant admin) can submit a request
         if ($exception->requester_id !== $actor->id && ! $actor->isTenantAdmin()) {
-            throw new WorkflowException('Access denied: you can only submit your own exception requests.');
+            throw new WorkflowException(__('Access denied: you can only submit your own exception requests.'));
         }
     }
 }

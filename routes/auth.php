@@ -22,6 +22,16 @@ Route::middleware('guest')->group(function () {
 
     Route::post('login', [AuthenticatedSessionController::class, 'store']);
 
+    // Second factor after a correct password
+    Route::get('two-factor-challenge', [\App\Http\Controllers\Auth\TwoFactorChallengeController::class, 'create'])
+        ->name('two-factor.login');
+    Route::post('two-factor-challenge', [\App\Http\Controllers\Auth\TwoFactorChallengeController::class, 'store'])
+        ->middleware('throttle:10,1');
+
+    // Single sign-on (OpenID Connect)
+    Route::post('sso', [\App\Http\Controllers\Auth\SsoController::class, 'start'])->name('sso.start');
+    Route::get('sso/callback', [\App\Http\Controllers\Auth\SsoController::class, 'callback'])->name('sso.callback');
+
     Route::get('forgot-password', [PasswordResetLinkController::class, 'create'])
         ->name('password.request');
 

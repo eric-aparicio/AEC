@@ -9,7 +9,7 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
-class User extends Authenticatable
+class User extends Authenticatable implements \Illuminate\Contracts\Translation\HasLocalePreference
 {
     use HasFactory, Notifiable, HasUuids, SoftDeletes, HasTenancy;
 
@@ -24,11 +24,11 @@ class User extends Authenticatable
 
     protected $fillable = [
         'tenant_id', 'name', 'email', 'password', 'role',
-        'department', 'manager_id', 'external_id', 'avatar_url', 'is_active',
+        'department', 'manager_id', 'external_id', 'avatar_url', 'is_active', 'locale',
     ];
 
     protected $hidden = [
-        'password', 'remember_token',
+        'password', 'remember_token', 'two_factor_secret', 'two_factor_recovery_codes',
     ];
 
     protected $casts = [
@@ -36,7 +36,29 @@ class User extends Authenticatable
         'last_login_at'     => 'datetime',
         'password'          => 'hashed',
         'is_active'         => 'boolean',
+        'two_factor_secret'         => 'encrypted',
+        'two_factor_recovery_codes' => 'encrypted:array',
+        'two_factor_confirmed_at'   => 'datetime',
     ];
+
+    /** Language for e-mails: the user's choice, else the organization's */
+    public function preferredLocale(): string
+    {
+        return $this->locale ?: ($this->tenant?->locale ?: config('app.locale'));
+    }
+
+    public function hasTwoFactor(): bool
+    {
+        return $this->two_factor_confirmed_at !== null && $this->two_factor_secret !== null;
+    }
+
+    /** @return string[] plain recovery codes (stored encrypted) */
+    public static function newRecoveryCodes(): array
+    {
+        return collect(range(1, 8))
+            ->map(fn () => \Illuminate\Support\Str::lower(\Illuminate\Support\Str::random(5) . '-' . \Illuminate\Support\Str::random(5)))
+            ->all();
+    }
 
     // -----------------------------------------------------------------------
     // Relationships

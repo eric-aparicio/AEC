@@ -28,6 +28,8 @@ class DatabaseSeeder extends Seeder
             'max_approval_rules'     => 20,
             'max_extensions_default' => 2,
             'data_retention_years'   => 5,
+            'locale'                 => 'es',
+            'timezone'               => 'Europe/Madrid',
             'periodic_review_days'   => 30,
             'is_active'              => true,
             'timezone'               => 'Europe/Madrid',
@@ -37,7 +39,7 @@ class DatabaseSeeder extends Seeder
         // ── Users ─────────────────────────────────────────────────────────
         $admin = User::create([
             'tenant_id'  => $tenant->id,
-            'name'       => 'Admin User',
+            'name'       => 'Administrador',
             'email'      => 'admin@acme.local',
             'password'   => Hash::make('password'),
             'role'       => 'tenant_admin',
@@ -51,7 +53,7 @@ class DatabaseSeeder extends Seeder
             'email'      => 'manager@acme.local',
             'password'   => Hash::make('password'),
             'role'       => 'manager',
-            'department' => 'Engineering',
+            'department' => 'Ingeniería',
             'is_active'  => true,
         ]);
 
@@ -61,7 +63,7 @@ class DatabaseSeeder extends Seeder
             'email'      => 'security@acme.local',
             'password'   => Hash::make('password'),
             'role'       => 'security_reviewer',
-            'department' => 'Information Security',
+            'department' => 'Seguridad de la información',
             'is_active'  => true,
         ]);
 
@@ -71,7 +73,7 @@ class DatabaseSeeder extends Seeder
             'email'      => 'security2@acme.local',
             'password'   => Hash::make('password'),
             'role'       => 'security_reviewer',
-            'department' => 'Information Security',
+            'department' => 'Seguridad de la información',
             'is_active'  => true,
         ]);
         $auditor = User::create([
@@ -80,7 +82,7 @@ class DatabaseSeeder extends Seeder
             'email'      => 'auditor@acme.local',
             'password'   => Hash::make('password'),
             'role'       => 'auditor',
-            'department' => 'Compliance',
+            'department' => 'Cumplimiento',
             'is_active'  => true,
         ]);
 
@@ -101,20 +103,20 @@ class DatabaseSeeder extends Seeder
             'email'      => 'assetowner@acme.local',
             'password'   => Hash::make('password'),
             'role'       => 'asset_owner',
-            'department' => 'Infrastructure',
+            'department' => 'Infraestructura',
             'is_active'  => true,
         ]);
 
         // ── Business Units ────────────────────────────────────────────────
-        $buEng = BusinessUnit::create(['tenant_id' => $tenant->id, 'name' => 'Engineering', 'code' => 'ENG']);
-        $buSec = BusinessUnit::create(['tenant_id' => $tenant->id, 'name' => 'Security & Compliance', 'code' => 'SEC']);
+        $buEng = BusinessUnit::create(['tenant_id' => $tenant->id, 'name' => 'Ingeniería', 'code' => 'ENG']);
+        $buSec = BusinessUnit::create(['tenant_id' => $tenant->id, 'name' => 'Seguridad y Cumplimiento', 'code' => 'SEC']);
 
         // ── Assets ───────────────────────────────────────────────────────
         $dbProd = Asset::create([
             'tenant_id'   => $tenant->id,
             'type'        => 'database',
-            'name'        => 'PostgreSQL Production DB',
-            'description' => 'Primary production database. Contains customer PII and financial records.',
+            'name'        => 'Base de datos PostgreSQL de producción',
+            'description' => 'Base de datos principal de producción. Contiene datos personales de clientes y registros financieros.',
             'owner_id'    => $assetOwner->id,
             'criticality' => 'critical',
             'environment' => 'prod',
@@ -125,8 +127,8 @@ class DatabaseSeeder extends Seeder
         $appProd = Asset::create([
             'tenant_id'   => $tenant->id,
             'type'        => 'application',
-            'name'        => 'Customer Portal API',
-            'description' => 'REST API serving the customer-facing portal.',
+            'name'        => 'API del portal de clientes',
+            'description' => 'API REST que da servicio al portal de clientes.',
             'owner_id'    => $assetOwner->id,
             'criticality' => 'high',
             'environment' => 'prod',
@@ -153,9 +155,9 @@ class DatabaseSeeder extends Seeder
             'tenant_id'              => $tenant->id,
             'human_readable_id'      => 'AEC-2024-00001',
             'type'                   => 'access_elevation',
-            'title'                  => 'Temporary DBA access on production DB for incident investigation',
-            'business_justification' => 'Production DB experiencing intermittent query timeouts affecting checkout flow. DBA access required to analyse slow query logs and index fragmentation. Normal access path (JIRA ticket + DBA team scheduling) would take 72h; incident requires 4h resolution window.',
-            'technical_justification'=> 'Need EXPLAIN ANALYZE rights and pg_stat_statements view access. No write access required.',
+            'title'                  => 'Acceso DBA temporal a la BD de producción para investigar una incidencia',
+            'business_justification' => 'La BD de producción sufre timeouts intermitentes en consultas que afectan al proceso de pago. Se necesita acceso DBA para analizar el log de consultas lentas y la fragmentación de índices. El circuito normal (ticket de JIRA + agenda del equipo DBA) tardaría 72 h; la incidencia exige resolverla en 4 h.',
+            'technical_justification'=> 'Se necesitan permisos de EXPLAIN ANALYZE y acceso a la vista pg_stat_statements. No hace falta acceso de escritura.',
             'requester_id'           => $requester->id,
             'asset_target_id'        => $dbProd->id,
             'risk_score'             => 60,
@@ -185,13 +187,22 @@ class DatabaseSeeder extends Seeder
             'risk_level'             => 'high',
         ]);
 
+        $exc1->compensatingControls()->create([
+            'type'        => 'monitoring',
+            'description' => 'Sesión DBA grabada en la bóveda PAM y revisada por el responsable de la BD.',
+            'owner_id'    => $requester->id,
+            'status'      => 'verified',
+            'verified_at' => Carbon::now()->subHours(3),
+            'verified_by' => $security->id,
+        ]);
+
         // Sample exception expiring soon
-        ExceptionRequest::create([
+        $exc2 = ExceptionRequest::create([
             'tenant_id'              => $tenant->id,
             'human_readable_id'      => 'AEC-2024-00002',
             'type'                   => 'vendor_access',
-            'title'                  => 'TechSupport SL access for firewall maintenance',
-            'business_justification' => 'Quarterly firewall rule review and patching. Vendor requires VPN and SSH access to perimeter routers for scheduled maintenance window this weekend. Standard access cannot be provisioned without exception due to PAM policy restrictions on external accounts.',
+            'title'                  => 'Acceso de TechSupport SL para mantenimiento del cortafuegos',
+            'business_justification' => 'Revisión trimestral de reglas y parcheo del cortafuegos. El proveedor necesita acceso VPN y SSH a los routers perimetrales para la ventana de mantenimiento de este fin de semana. El acceso estándar no se puede conceder sin excepción por las restricciones de la política PAM sobre cuentas externas.',
             'requester_id'           => $manager->id,
             'asset_target_id'        => $appProd->id,
             'vendor_id'              => $vendor->id,
@@ -216,8 +227,8 @@ class DatabaseSeeder extends Seeder
             'tenant_id'              => $tenant->id,
             'human_readable_id'      => 'AEC-2024-00003',
             'type'                   => 'mfa_exception',
-            'title'                  => 'MFA bypass for CI/CD service account (pipeline-deploy)',
-            'business_justification' => 'CI/CD service account pipeline-deploy requires temporary MFA exemption for automated deployment pipeline. MFA prompt is blocking unattended deployments in the release pipeline. Compensating control: account restricted to single IP range, all actions logged.',
+            'title'                  => 'Exención de MFA para la cuenta de servicio de CI/CD (pipeline-deploy)',
+            'business_justification' => 'La cuenta de servicio pipeline-deploy necesita una exención temporal de MFA para el pipeline de despliegue automático. La solicitud de MFA bloquea los despliegues desatendidos del pipeline de release. Control compensatorio: cuenta restringida a un único rango de IP y todas las acciones registradas.',
             'requester_id'           => $requester->id,
             'risk_score'             => 35,
             'criticality'            => 'medium',
@@ -236,15 +247,58 @@ class DatabaseSeeder extends Seeder
 
         $exc3->compensatingControls()->create([
             'type'        => 'access_restriction',
-            'description' => 'Service account restricted to the CI runners IP range (10.20.0.0/24).',
+            'description' => 'Cuenta de servicio restringida al rango de IP de los runners de CI (10.20.0.0/24).',
             'owner_id'    => $requester->id,
             'status'      => 'planned',
         ]);
         $exc3->load('asset', 'requester');
         app(\App\Services\ApprovalEngine::class)->generateSteps($exc3);
 
+        RiskAssessment::create([
+            'exception_request_id'   => $exc2->id,
+            'privilege_type_score'   => 15,
+            'environment_score'      => 25,
+            'data_sensitivity_score' => 0,
+            'duration_score'         => 5,
+            'vendor_score'           => 0,
+            'total_score'            => 45,
+            'risk_level'             => 'medium',
+        ]);
+        RiskAssessment::create([
+            'exception_request_id'   => $exc3->id,
+            'privilege_type_score'   => 15,
+            'environment_score'      => 25,
+            'data_sensitivity_score' => 0,
+            'duration_score'         => 5,
+            'vendor_score'           => 0,
+            'total_score'            => 35,
+            'risk_level'             => 'medium',
+        ]);
+
+        // Approved samples get a completed approval history
+        $deciders = [
+            'manager' => $manager, 'security_reviewer' => $security,
+            'asset_owner' => $assetOwner, 'tenant_admin' => $admin,
+        ];
+        foreach ([$exc1, $exc2] as $exc) {
+            $exc->load('asset', 'requester');
+            app(\App\Services\ApprovalEngine::class)->generateSteps($exc);
+            foreach ($exc->approvalSteps()->orderBy('step_order')->get() as $i => $step) {
+                $decider = $deciders[$step->group_id] ?? $admin;
+                if ($decider->id === $exc->requester_id) {
+                    $decider = $admin;
+                }
+                $step->update([
+                    'state'      => 'approved',
+                    'decided_by' => $decider->id,
+                    'decided_at' => $exc->submitted_at->copy()->addHours($i + 1),
+                    'comment'    => 'Aprobado (datos de demostración).',
+                ]);
+            }
+        }
+
         // Initial audit trail for the sample data (keeps the hash chain valid)
-        foreach ([$exc1, $exc3] as $exc) {
+        foreach ([$exc1, $exc2, $exc3] as $exc) {
             \App\Models\AuditLog::record(
                 tenantId:   $tenant->id,
                 entityType: 'exception_request',

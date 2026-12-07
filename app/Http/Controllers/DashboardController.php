@@ -106,9 +106,9 @@ class DashboardController extends Controller
                 ->limit(8)
                 ->get(['id', 'human_readable_id', 'title', 'state', 'date_end'])
                 ->map(fn ($e) => $this->item($e, match ($e->state) {
-                    'draft'           => 'Finish and submit the draft',
-                    'pending_closure' => 'Provide closure evidence',
-                    default           => 'Expiring: request an extension or let it close',
+                    'draft'           => __('Finish and submit the draft'),
+                    'pending_closure' => __('Provide closure evidence'),
+                    default           => __('Expiring: request an extension or let it close'),
                 })),
         ];
     }
@@ -123,14 +123,14 @@ class DashboardController extends Controller
                 ->whereNotNull('approved_at')->whereNull('break_glass_reviewed_at')
                 ->where('requester_id', '!=', $user->id)
                 ->limit(10)->get(['id', 'human_readable_id', 'title', 'state', 'date_end'])
-                ->each(fn ($e) => $items->push($this->item($e, 'Break-glass post-hoc review', 'urgent')));
+                ->each(fn ($e) => $items->push($this->item($e, __('Break-glass post-hoc review'), 'urgent')));
 
             ExceptionRequest::whereIn('state', ['approved', 'expiring_soon', 'extension_requested'])
                 ->where('requester_id', '!=', $user->id)
                 ->limit(200)->get()
                 ->filter(fn ($e) => $e->isPeriodicReviewDue($tenant?->periodic_review_days))
                 ->take(10)
-                ->each(fn ($e) => $items->push($this->item($e, 'Periodic re-certification due', 'warning')));
+                ->each(fn ($e) => $items->push($this->item($e, __('Periodic re-certification due'), 'warning')));
         }
 
         if ($user->hasRole('security_reviewer', 'asset_owner', 'tenant_admin')) {
@@ -138,7 +138,7 @@ class DashboardController extends Controller
                 ->where('requester_id', '!=', $user->id)
                 ->whereHas('compensatingControls', fn ($q) => $q->where('status', '!=', 'verified'))
                 ->limit(10)->get(['id', 'human_readable_id', 'title', 'state', 'date_end'])
-                ->each(fn ($e) => $items->push($this->item($e, 'Compensating controls to verify')));
+                ->each(fn ($e) => $items->push($this->item($e, __('Compensating controls to verify'))));
         }
 
         $focus = ['kind' => 'reviewer', 'items' => $items->values()];
@@ -146,9 +146,9 @@ class DashboardController extends Controller
         if ($user->isTenantAdmin() && $tenant) {
             $focus['kind']  = 'admin';
             $focus['usage'] = [
-                ['label' => 'Users',           'used' => User::where('is_active', true)->count(), 'max' => $tenant->max_users],
-                ['label' => 'Open exceptions', 'used' => ExceptionRequest::whereNotIn('state', ['closed', 'rejected', 'revoked', 'archived', 'expired'])->count(), 'max' => $tenant->max_active_exceptions],
-                ['label' => 'Approval rules',  'used' => ApprovalRule::count(), 'max' => $tenant->max_approval_rules],
+                ['label' => __('Users'),           'used' => User::where('is_active', true)->count(), 'max' => $tenant->max_users],
+                ['label' => __('Open exceptions'), 'used' => ExceptionRequest::whereNotIn('state', ['closed', 'rejected', 'revoked', 'archived', 'expired'])->count(), 'max' => $tenant->max_active_exceptions],
+                ['label' => __('Approval rules'),  'used' => ApprovalRule::count(), 'max' => $tenant->max_approval_rules],
             ];
         }
 

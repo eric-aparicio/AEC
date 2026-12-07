@@ -41,36 +41,37 @@ class Notifier
             : $this->usersWithRole($exception->tenant_id, [$s->group_id]));
 
         $this->send($exception, $recipients, 'approval_pending', 'Your approval is required', [
-            "{$exception->requester?->name} requested an access exception that is waiting for your decision.",
+            [':name requested an access exception that is waiting for your decision.', ['name' => $exception->requester?->name]],
         ], 'Review and decide');
     }
 
-    public function stepAssigned(ExceptionRequest $exception, User $approver, string $why): void
+    /** @param string|array $why translation key, or [key, params] */
+    public function stepAssigned(ExceptionRequest $exception, User $approver, string|array $why): void
     {
         $this->send($exception, collect([$approver]), 'approval_pending', 'An approval step was assigned to you', [$why], 'Review and decide');
     }
 
     public function decided(ExceptionRequest $exception, string $outcome, ?string $comment): void
     {
-        $lines = ["Your exception request was **{$outcome}**."];
+        $lines = [$outcome === 'approved' ? 'Your exception request was **approved**.' : 'Your exception request was **rejected**.'];
         if ($comment) {
-            $lines[] = "Comment: {$comment}";
+            $lines[] = ['Comment: :comment', ['comment' => $comment]];
         }
-        $this->send($exception, $this->requesterAndWatchers($exception), "request_{$outcome}", "Request {$outcome}", $lines);
+        $this->send($exception, $this->requesterAndWatchers($exception), "request_{$outcome}", $outcome === 'approved' ? 'Request approved' : 'Request rejected', $lines);
     }
 
     public function revoked(ExceptionRequest $exception, string $reason): void
     {
         $this->send($exception, $this->requesterAndWatchers($exception), 'revoked', 'Exception revoked', [
             'Your access exception has been revoked and must no longer be used.',
-            "Reason: {$reason}",
+            ['Reason: :reason', ['reason' => $reason]],
         ]);
     }
 
     public function breakGlassActivated(ExceptionRequest $exception): void
     {
         $this->send($exception, $this->reviewers($exception), 'break_glass_activated', 'Break-glass access activated', [
-            "{$exception->requester?->name} activated emergency (break-glass) access.",
+            [':name activated emergency (break-glass) access.', ['name' => $exception->requester?->name]],
             'A post-hoc security review is required within 24 hours.',
         ], 'Review now');
     }
@@ -95,26 +96,26 @@ class Notifier
             ->reject(fn (User $u) => $u->id === $exception->requester_id);
 
         $this->send($exception, $recipients, 'extension_requested', 'Extension requested', [
-            "{$exception->requester?->name} asked to extend this exception until {$newEnd}.",
+            [':name asked to extend this exception until :date.', ['name' => $exception->requester?->name, 'date' => $newEnd]],
         ], 'Review the extension');
     }
 
     public function extensionDecided(ExceptionRequest $exception, bool $approved, ?string $comment): void
     {
-        $lines = ['Your extension request was **' . ($approved ? 'approved' : 'rejected') . '**.'];
+        $lines = [$approved ? 'Your extension request was **approved**.' : 'Your extension request was **rejected**.'];
         if ($approved) {
-            $lines[] = 'New end date: ' . $exception->date_end->toDateString();
+            $lines[] = ['New end date: :date', ['date' => $exception->date_end->toDateString()]];
         }
         if ($comment) {
-            $lines[] = "Comment: {$comment}";
+            $lines[] = ['Comment: :comment', ['comment' => $comment]];
         }
-        $this->send($exception, $this->requesterAndWatchers($exception), $approved ? 'extension_approved' : 'extension_rejected', 'Extension ' . ($approved ? 'approved' : 'rejected'), $lines);
+        $this->send($exception, $this->requesterAndWatchers($exception), $approved ? 'extension_approved' : 'extension_rejected', $approved ? 'Extension approved' : 'Extension rejected', $lines);
     }
 
     public function expiringSoon(ExceptionRequest $exception): void
     {
         $this->send($exception, $this->requesterAndWatchers($exception), 'expiring', 'Exception expiring soon', [
-            'Your access exception expires on ' . $exception->date_end->toDateString() . '.',
+            ['Your access exception expires on :date.', ['date' => $exception->date_end->toDateString()]],
             'Request an extension if you still need it; otherwise the access will be removed.',
         ]);
     }

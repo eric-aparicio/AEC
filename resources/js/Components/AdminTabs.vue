@@ -11,14 +11,16 @@
 </template>
 
 <script setup>
+import { computed } from 'vue'
 import { Link } from '@inertiajs/vue3'
+import { t } from '@/i18n.js'
 
-const tabs = [
-  { label: 'Users',          route: 'admin.users.index',          prefix: '/admin/users' },
-  { label: 'Assets',         route: 'admin.assets.index',         prefix: '/admin/assets' },
-  { label: 'Vendors',        route: 'admin.vendors.index',        prefix: '/admin/vendors' },
-  { label: 'Business Units', route: 'admin.business-units.index', prefix: '/admin/business-units' },
-  { label: 'Approval Rules', route: 'admin.rules.index',          prefix: '/admin/rules' },
-  { label: 'Organization',   route: 'admin.organization.edit',    prefix: '/admin/organization' },
-]
+const tabs = computed(() => [
+  { label: t('Users'),          route: 'admin.users.index',          prefix: '/admin/users' },
+  { label: t('Assets'),         route: 'admin.assets.index',         prefix: '/admin/assets' },
+  { label: t('Vendors'),        route: 'admin.vendors.index',        prefix: '/admin/vendors' },
+  { label: t('Business Units'), route: 'admin.business-units.index', prefix: '/admin/business-units' },
+  { label: t('Approval Rules'), route: 'admin.rules.index',          prefix: '/admin/rules' },
+  { label: t('Organization'),   route: 'admin.organization.edit',    prefix: '/admin/organization' },
+])
 </script>

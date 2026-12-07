@@ -1,30 +1,32 @@
 <template>
   <AuthenticatedLayout>
     <template #header>
-      <h1 class="page-title">Audit Log</h1>
+      <h1 class="page-title">{{ t('Audit log') }}</h1>
       <div class="topbar-actions">
-        <a :href="exportUrl" class="btn btn-secondary btn-sm">⬇ Export CSV</a>
+        <a :href="exportUrl" class="btn btn-secondary btn-sm">⬇ {{ t('Export CSV') }}</a>
       </div>
     </template>
 
     <!-- Hash chain integrity -->
     <div v-if="chain" class="flash" :class="chain.intact ? 'flash-success' : 'flash-error'" style="margin-bottom:16px">
-      <span v-if="chain.intact">🔒 Hash chain intact · {{ chain.total }} entries verified (SHA-256)</span>
-      <span v-else>⚠ Hash chain broken: {{ chain.corrupted.length }} tampered entr{{ chain.corrupted.length === 1 ? 'y' : 'ies' }} (IDs {{ chain.corrupted.slice(0, 10).join(', ') }})</span>
+      <span v-if="chain.intact">🔒 {{ t('Hash chain intact · :count entries verified (SHA-256)', { count: chain.total }) }}</span>
+      <span v-else>⚠ {{ chain.corrupted.length === 1
+        ? t('Hash chain broken: 1 tampered entry (IDs :ids)', { ids: chain.corrupted.slice(0, 10).join(', ') })
+        : t('Hash chain broken: :count tampered entries (IDs :ids)', { count: chain.corrupted.length, ids: chain.corrupted.slice(0, 10).join(', ') }) }}</span>
     </div>
 
     <!-- Filter bar -->
     <div class="filter-bar">
       <select v-model="filters.entity_type" class="filter-select" @change="applyFilters">
-        <option value="">All Entity Types</option>
-        <option value="exception_request">Exception Request</option>
-        <option value="approval_step">Approval Step</option>
-        <option value="audit_log">Audit Log</option>
+        <option value="">{{ t('All entity types') }}</option>
+        <option value="exception_request">{{ t('Exception request') }}</option>
+        <option value="approval_step">{{ t('Approval step') }}</option>
+        <option value="audit_log">{{ t('Audit log') }}</option>
       </select>
       <input
         v-model="filters.action"
         type="text"
-        placeholder="Filter by action..."
+        :placeholder="t('Filter by action...')"
         class="filter-input"
         @keyup.enter="applyFilters"
       />
@@ -40,7 +42,7 @@
         class="filter-input"
         @change="applyFilters"
       />
-      <button class="btn btn-ghost" @click="clearFilters">Clear</button>
+      <button class="btn btn-ghost" @click="clearFilters">{{ t('Clear') }}</button>
     </div>
 
     <!-- Log table -->
@@ -48,19 +50,19 @@
       <table class="data-table">
         <thead>
           <tr>
-            <th class="col-time">Time</th>
-            <th>Actor</th>
-            <th>Action</th>
-            <th>Entity</th>
-            <th>Entity ID</th>
-            <th>IP</th>
-            <th>Details</th>
+            <th class="col-time">{{ t('Time') }}</th>
+            <th>{{ t('Actor') }}</th>
+            <th>{{ t('Action') }}</th>
+            <th>{{ t('Entity') }}</th>
+            <th>{{ t('Entity ID') }}</th>
+            <th>{{ t('IP') }}</th>
+            <th>{{ t('Details') }}</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="log in logs" :key="log.id" class="audit-row">
             <td class="text-xs text-muted mono">{{ formatRelative(log.created_at) }}</td>
-            <td class="text-sm">{{ log.actor?.name ?? 'System' }}</td>
+            <td class="text-sm">{{ log.actor?.name ?? t('System') }}</td>
             <td>
               <span class="audit-action-badge" :class="actionBadgeClass(log.action)">
                 {{ formatAction(log.action) }}
@@ -74,11 +76,11 @@
                 v-if="log.new_value || log.old_value"
                 @click="openDetail(log)"
                 class="btn btn-ghost btn-xs"
-              >View</button>
+              >{{ t('View') }}</button>
             </td>
           </tr>
           <tr v-if="logs.length === 0">
-            <td colspan="7" class="empty-state">No audit events found matching your filters.</td>
+            <td colspan="7" class="empty-state">{{ t('No audit events found matching your filters.') }}</td>
           </tr>
         </tbody>
       </table>
@@ -86,40 +88,40 @@
 
     <!-- Load more -->
     <div class="audit-load-more" v-if="nextCursor">
-      <button class="btn btn-secondary" @click="loadMore">Load more</button>
+      <button class="btn btn-secondary" @click="loadMore">{{ t('Load more') }}</button>
     </div>
 
     <!-- Detail Modal -->
     <Modal :show="showDetail" @close="showDetail = false">
-      <template #title>Audit Event Detail</template>
+      <template #title>{{ t('Audit event detail') }}</template>
       <div v-if="selectedLog">
         <div class="audit-detail-row">
-          <span class="audit-detail-label">Action</span>
+          <span class="audit-detail-label">{{ t('Action') }}</span>
           <span class="audit-detail-value">{{ formatAction(selectedLog.action) }}</span>
         </div>
         <div class="audit-detail-row">
-          <span class="audit-detail-label">Actor</span>
-          <span class="audit-detail-value">{{ selectedLog.actor?.name ?? 'System' }}</span>
+          <span class="audit-detail-label">{{ t('Actor') }}</span>
+          <span class="audit-detail-value">{{ selectedLog.actor?.name ?? t('System') }}</span>
         </div>
         <div class="audit-detail-row">
-          <span class="audit-detail-label">Timestamp</span>
+          <span class="audit-detail-label">{{ t('Timestamp') }}</span>
           <span class="audit-detail-value mono">{{ selectedLog.created_at }}</span>
         </div>
         <div v-if="selectedLog.old_value" class="audit-detail-row">
-          <span class="audit-detail-label">Before</span>
+          <span class="audit-detail-label">{{ t('Before') }}</span>
           <pre class="audit-json">{{ JSON.stringify(selectedLog.old_value, null, 2) }}</pre>
         </div>
         <div v-if="selectedLog.new_value" class="audit-detail-row">
-          <span class="audit-detail-label">After</span>
+          <span class="audit-detail-label">{{ t('After') }}</span>
           <pre class="audit-json">{{ JSON.stringify(selectedLog.new_value, null, 2) }}</pre>
         </div>
         <div class="audit-detail-row">
-          <span class="audit-detail-label">Hash</span>
+          <span class="audit-detail-label">{{ t('Hash') }}</span>
           <span class="audit-detail-value mono text-xs text-muted">{{ selectedLog.hash }}</span>
         </div>
       </div>
       <div class="modal-actions">
-        <button class="btn btn-ghost" @click="showDetail = false">Close</button>
+        <button class="btn btn-ghost" @click="showDetail = false">{{ t('Close') }}</button>
       </div>
     </Modal>
   </AuthenticatedLayout>
@@ -131,6 +133,7 @@ import { router } from '@inertiajs/vue3'
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue'
 import Modal from '@/Components/Modal.vue'
 import { formatRelative } from '@/utils/dates.js'
+import { t } from '@/i18n.js'
 
 const props = defineProps({
   logs:       { type: Array, default: () => [] },

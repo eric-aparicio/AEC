@@ -7,19 +7,29 @@
       <div class="shape shape-3"></div>
     </div>
 
+    <!-- Mobile bar (small screens only) -->
+    <div class="mobile-bar">
+      <button class="hamburger" @click="navOpen = true" :aria-label="t('Open menu')" :aria-expanded="navOpen">
+        <span></span><span></span><span></span>
+      </button>
+      <div class="logo-mark">AEC</div>
+      <span class="mobile-bar-title">{{ t('Access Exception Control') }}</span>
+    </div>
+    <div class="nav-backdrop" v-if="navOpen" @click="navOpen = false"></div>
+
     <!-- Sidebar -->
-    <aside class="sidebar">
+    <aside class="sidebar" :class="{ 'sidebar-open': navOpen }">
       <div class="sidebar-logo">
         <div class="logo-mark">AEC</div>
-        <span class="logo-text">Access Exception<br>Control</span>
+        <span class="logo-text">{{ logoLines[0] }}<br>{{ logoLines[1] }}</span>
       </div>
 
       <nav class="sidebar-nav">
         <NavItem :href="route('dashboard')" :active="isActive('dashboard')" icon="grid">
-          Dashboard
+          {{ t('Dashboard') }}
         </NavItem>
         <NavItem :href="route('exceptions.index')" :active="isActive('exceptions')" icon="shield-alert">
-          Exceptions
+          {{ t('Exceptions') }}
         </NavItem>
         <NavItem
           v-if="canApprove"
@@ -27,7 +37,7 @@
           :active="isActive('approvals')"
           icon="check-circle"
         >
-          Approvals
+          {{ t('Approvals') }}
           <template #badge v-if="approvalsCount > 0">
             <span class="badge-count urgent">{{ approvalsCount }}</span>
           </template>
@@ -38,7 +48,7 @@
           :active="isActive('audit')"
           icon="file-search"
         >
-          Audit Log
+          {{ t('Audit Log') }}
         </NavItem>
         <NavItem
           v-if="user?.role === 'platform_admin'"
@@ -46,7 +56,7 @@
           :active="isActive('platform')"
           icon="settings"
         >
-          Platform
+          {{ t('Platform') }}
         </NavItem>
         <NavItem
           v-if="user?.role === 'tenant_admin'"
@@ -54,10 +64,10 @@
           :active="isActive('admin')"
           icon="settings"
         >
-          Administration
+          {{ t('Administration') }}
         </NavItem>
         <NavItem :href="route('profile.edit')" :active="isActive('profile')" icon="user">
-          Profile
+          {{ t('Profile') }}
         </NavItem>
       </nav>
 
@@ -70,13 +80,13 @@
           </div>
         </div>
         <div class="sidebar-footer-actions">
-          <button class="theme-toggle" @click="toggleDark" :title="isDark ? 'Light mode' : 'Dark mode'">
+          <button class="theme-toggle" @click="toggleDark" :title="isDark ? t('Light mode') : t('Dark mode')">
             <span v-if="isDark">☀</span>
             <span v-else>☾</span>
           </button>
           <form :action="route('logout')" method="POST">
             <input type="hidden" name="_token" :value="csrfToken" />
-            <button type="submit" class="logout-btn" title="Sign out">⏻</button>
+            <button type="submit" class="logout-btn" :title="t('Sign out')">⏻</button>
           </form>
         </div>
       </div>
@@ -117,8 +127,12 @@
 import { ref, computed, watch } from 'vue'
 import { usePage } from '@inertiajs/vue3'
 import NavItem from '@/Components/NavItem.vue'
+import { t } from '@/i18n.js'
 
 const page   = usePage()
+const navOpen = ref(false)
+// Close the mobile menu after navigating
+watch(() => page.url, () => { navOpen.value = false })
 const isDark = ref(localStorage.getItem('aec-dark') === 'true')
 
 const toggleDark = () => {
@@ -136,19 +150,22 @@ const userInitials = computed(() => {
   return name.split(' ').map(n => n[0]).slice(0, 2).join('').toUpperCase()
 })
 
+// Two-line sidebar logo; translators put a '|' where the line breaks
+const logoLines = computed(() => t('Access Exception|Control').split('|'))
+
 const approvalsCount = computed(() => page.props.approvalsCount ?? 0)
 
 const isActive = (name) => page.url.startsWith('/' + name)
 
 const formatRole = (role) => {
   const map = {
-    requester:          'Requester',
-    manager:            'Manager',
-    security_reviewer:  'Security Reviewer',
-    asset_owner:        'Asset Owner',
-    auditor:            'Auditor',
-    tenant_admin:       'Tenant Admin',
-    platform_admin:     'Platform Admin',
+    requester:          t('Requester'),
+    manager:            t('Manager'),
+    security_reviewer:  t('Security Reviewer'),
+    asset_owner:        t('Asset Owner'),
+    auditor:            t('Auditor'),
+    tenant_admin:       t('Tenant Admin'),
+    platform_admin:     t('Platform Admin'),
   }
   return map[role] ?? role
 }

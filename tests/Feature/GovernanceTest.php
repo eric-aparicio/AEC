@@ -96,6 +96,7 @@ class GovernanceTest extends TestCase
 
         $this->actingAs($this->admin)->put(route('admin.organization.update'), [
             'name'                   => 'Renamed Org',
+            'locale'                 => 'es',
             'timezone'               => 'Europe/Madrid',
             'max_extensions_default' => 3,
             'periodic_review_days'   => 30,

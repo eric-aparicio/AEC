@@ -38,11 +38,19 @@ class LoginRequest extends FormRequest
      *
      * @throws ValidationException
      */
-    public function authenticate(): void
+    /**
+     * Checks the credentials WITHOUT signing in: the controller signs the
+     * user in, or first asks for the second factor.
+     */
+    public function authenticate(): \App\Models\User
     {
         $this->ensureIsNotRateLimited();
 
-        if (! Auth::attempt([...$this->only('email', 'password'), 'is_active' => true], $this->boolean('remember'))) {
+        $credentials = [...$this->only('email', 'password'), 'is_active' => true];
+        $provider    = Auth::guard('web')->getProvider();
+        $user        = $provider->retrieveByCredentials($credentials);
+
+        if (! $user || ! $provider->validateCredentials($user, $credentials)) {
             RateLimiter::hit($this->throttleKey());
 
             throw ValidationException::withMessages([
@@ -51,16 +59,25 @@ class LoginRequest extends FormRequest
         }
 
         // A suspended organization cannot sign in
-        if (! Auth::user()->tenant?->is_active) {
-            Auth::guard('web')->logout();
+        if (! $user->tenant?->is_active) {
             RateLimiter::hit($this->throttleKey());
 
             throw ValidationException::withMessages([
-                'email' => 'Your organization has been deactivated.',
+                'email' => __('Your organization has been deactivated.'),
             ]);
         }
 
+        // Password sign-in can be disabled for organizations that enforce SSO
+        if (($user->tenant->settings['sso']['enforce'] ?? false) && ! $user->isTenantAdmin()) {
+            throw ValidationException::withMessages([
+                'email' => __('Your organization requires single sign-on. Use "Sign in with SSO".'),
+            ]);
+        }
+
+        $provider->rehashPasswordIfRequired($user, $credentials);
         RateLimiter::clear($this->throttleKey());
+
+        return $user;
     }
 
     /**

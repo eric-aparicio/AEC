@@ -1,8 +1,9 @@
 // Date utility functions for AEC
+import { t, locale } from '@/i18n.js'
 
 export const formatDate = (date) => {
   if (!date) return '—'
-  return new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(date))
+  return new Intl.DateTimeFormat(locale() === 'es' ? 'es-ES' : 'en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(date))
 }
 
 export const formatRelative = (date) => {
@@ -11,13 +12,13 @@ export const formatRelative = (date) => {
   const then  = new Date(date)
   const diffMs= now - then
   const diffSec = Math.floor(diffMs / 1000)
-  if (diffSec < 60)  return 'just now'
+  if (diffSec < 60)  return t('just now')
   const diffMin = Math.floor(diffSec / 60)
-  if (diffMin < 60)  return `${diffMin}m ago`
+  if (diffMin < 60)  return t(':n min ago', { n: diffMin })
   const diffH   = Math.floor(diffMin / 60)
-  if (diffH < 24)   return `${diffH}h ago`
+  if (diffH < 24)   return t(':n h ago', { n: diffH })
   const diffD   = Math.floor(diffH / 24)
-  if (diffD < 30)   return `${diffD}d ago`
+  if (diffD < 30)   return t(':n d ago', { n: diffD })
   return formatDate(date)
 }
 

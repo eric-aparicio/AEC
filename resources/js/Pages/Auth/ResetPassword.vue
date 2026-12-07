@@ -1,10 +1,7 @@
 <script setup>
 import GuestLayout from '@/Layouts/GuestLayout.vue';
-import InputError from '@/Components/InputError.vue';
-import InputLabel from '@/Components/InputLabel.vue';
-import PrimaryButton from '@/Components/PrimaryButton.vue';
-import TextInput from '@/Components/TextInput.vue';
 import { Head, useForm } from '@inertiajs/vue3';
+import { t } from '@/i18n.js';
 
 const props = defineProps({
     email: {
@@ -33,68 +30,62 @@ const submit = () => {
 
 <template>
     <GuestLayout>
-        <Head title="Reset Password" />
+        <Head :title="t('Reset password')" />
 
-        <form @submit.prevent="submit">
-            <div>
-                <InputLabel for="email" value="Email" />
+        <form @submit.prevent="submit" class="auth-form">
+            <h2 class="form-title" style="margin-bottom: 24px; font-size: 20px; font-weight: 600;">{{ t('Reset password') }}</h2>
 
-                <TextInput
+            <div class="form-group">
+                <label for="email" class="form-label">{{ t('E-mail address') }}</label>
+                <input
                     id="email"
                     type="email"
-                    class="mt-1 block w-full"
+                    class="form-input"
                     v-model="form.email"
                     required
                     autofocus
                     autocomplete="username"
                 />
-
-                <InputError class="mt-2" :message="form.errors.email" />
+                <div v-if="form.errors.email" class="field-error">{{ form.errors.email }}</div>
             </div>
 
-            <div class="mt-4">
-                <InputLabel for="password" value="Password" />
-
-                <TextInput
+            <div class="form-group mt-4">
+                <label for="password" class="form-label">{{ t('New password') }}</label>
+                <input
                     id="password"
                     type="password"
-                    class="mt-1 block w-full"
+                    class="form-input"
                     v-model="form.password"
                     required
                     autocomplete="new-password"
+                    placeholder="••••••••"
                 />
-
-                <InputError class="mt-2" :message="form.errors.password" />
+                <div v-if="form.errors.password" class="field-error">{{ form.errors.password }}</div>
             </div>
 
-            <div class="mt-4">
-                <InputLabel
-                    for="password_confirmation"
-                    value="Confirm Password"
-                />
-
-                <TextInput
+            <div class="form-group mt-4">
+                <label for="password_confirmation" class="form-label">{{ t('Confirm password') }}</label>
+                <input
                     id="password_confirmation"
                     type="password"
-                    class="mt-1 block w-full"
+                    class="form-input"
                     v-model="form.password_confirmation"
                     required
                     autocomplete="new-password"
+                    placeholder="••••••••"
                 />
-
-                <InputError
-                    class="mt-2"
-                    :message="form.errors.password_confirmation"
-                />
+                <div v-if="form.errors.password_confirmation" class="field-error">{{ form.errors.password_confirmation }}</div>
             </div>
 
-            <div class="mt-4 flex items-center justify-end">
-                <PrimaryButton
-                    :class="{ 'opacity-25': form.processing }"
+            <div style="margin-top: 24px;">
+                <button
+                    type="submit"
+                    class="btn btn-primary"
+                    style="width: 100%; justify-content: center;"
                     :disabled="form.processing"
                 >
-                    Reset Password
-                </PrimaryButton>
+                    {{ t('Reset password') }}
+                </button>
             </div>
         </form>
     </GuestLayout>

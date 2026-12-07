@@ -52,7 +52,7 @@ class ApprovalController extends Controller
         $exception = $this->service->decide($step, $user, $data['decision'], $data['comment'] ?? null);
 
         return redirect()->route('exceptions.show', $exception->id)
-                         ->with('success', 'Decision recorded successfully.');
+                         ->with('success', __('Decision recorded successfully.'));
     }
 
     /**
@@ -77,12 +77,12 @@ class ApprovalController extends Controller
             : User::where('email', $data['delegate_to_email'])->first();
 
         if (! $delegatee) {
-            return back()->withErrors(['delegate_to' => 'User not found in your organization.']);
+            return back()->withErrors(['delegate_to' => __('User not found in your organization.')]);
         }
 
         $this->service->delegate($step, $user, $delegatee, $data['comment'] ?? null);
 
-        return back()->with('success', "Step delegated to {$delegatee->name}.");
+        return back()->with('success', __('Step delegated to :name.', ['name' => $delegatee->name]));
     }
 
     protected function authorizeStep(User $user, ApprovalStep $step): void
@@ -95,7 +95,7 @@ class ApprovalController extends Controller
         }
 
         if ($step->state !== ApprovalStep::STATE_PENDING) {
-            throw new \App\Exceptions\WorkflowException('This approval step has already been decided.');
+            throw new \App\Exceptions\WorkflowException(__('This approval step has already been decided.'));
         }
 
         abort_unless(

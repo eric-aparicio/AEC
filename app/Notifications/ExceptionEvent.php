@@ -55,16 +55,22 @@ class ExceptionEvent extends Notification implements ShouldQueue
 
     public function toMail(object $notifiable): MailMessage
     {
+        // Rendered in the recipient's language (User::preferredLocale())
         $mail = (new MailMessage)
-            ->subject("[{$this->exception->human_readable_id}] {$this->subjectLine}")
-            ->greeting("Hello {$notifiable->name},");
+            ->subject("[{$this->exception->human_readable_id}] " . __($this->subjectLine))
+            ->greeting(__('Hello :name,', ['name' => $notifiable->name]))
+            ->salutation(__('Regards,') . "\n" . config('app.name'));
 
         foreach ($this->lines as $line) {
-            $mail->line($line);
+            // A line is a translation key, or [key, params]
+            $mail->line(is_array($line) ? __($line[0], $line[1] ?? []) : __($line));
         }
 
         return $mail
-            ->line("**{$this->exception->title}** · risk " . strtoupper((string) $this->exception->criticality))
-            ->action($this->actionText, route('exceptions.show', $this->exception->id));
+            ->line(__('**:title** · risk :level', [
+                'title' => $this->exception->title,
+                'level' => mb_strtoupper(__(ucfirst((string) $this->exception->criticality))),
+            ]))
+            ->action(__($this->actionText), route('exceptions.show', $this->exception->id));
     }
 }

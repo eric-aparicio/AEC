@@ -75,18 +75,38 @@ abstract class AdminResourceController extends Controller
 
     public function index(): Response
     {
-        $rows = $this->query()->get()->map(fn (Model $m) => [
-            'id'      => $m->getKey(),
-            'display' => $this->display($m),
-            'values'  => $this->values($m),
-        ]);
+        $columns = $this->columns();
+        $badges  = collect($columns)->where('type', 'badge')->pluck('key')->all();
+
+        $rows = $this->query()->get()->map(function (Model $m) use ($badges) {
+            $display = $this->display($m);
+            // Enum values shown as badges (roles, plans, types…) are translated
+            foreach ($badges as $key) {
+                if (is_string($display[$key] ?? null) && $display[$key] !== '') {
+                    $display[$key] = self::label($display[$key]);
+                }
+            }
+
+            return ['id' => $m->getKey(), 'display' => $display, 'values' => $this->values($m)];
+        });
+
+        // Labels are written in English in the subclasses and translated here
+        $translate = fn (array $items) => array_map(function (array $item) {
+            foreach (['label', 'help'] as $key) {
+                if (isset($item[$key])) {
+                    $item[$key] = __($item[$key]);
+                }
+            }
+
+            return $item;
+        }, $items);
 
         return Inertia::render('Admin/Resource', [
-            'title'    => $this->title(),
-            'singular' => $this->singular(),
+            'title'    => __($this->title()),
+            'singular' => __($this->singular()),
             'resource' => $this->resource(),
-            'columns'  => $this->columns(),
-            'fields'   => $this->fields(),
+            'columns'  => $translate($columns),
+            'fields'   => $translate($this->fields()),
             'rows'     => $rows,
             'canCreate'=> $this->canCreate(),
         ]);
@@ -104,7 +124,7 @@ abstract class AdminResourceController extends Controller
             $this->audit($model, 'created', null, $this->auditable($model->getAttributes()));
         });
 
-        return back()->with('success', "{$this->singular()} created.");
+        return back()->with('success', __(':item created.', ['item' => __($this->singular())]));
     }
 
     public function update(Request $request, string $id)
@@ -129,7 +149,7 @@ abstract class AdminResourceController extends Controller
             );
         });
 
-        return back()->with('success', "{$this->singular()} updated.");
+        return back()->with('success', __(':item updated.', ['item' => __($this->singular())]));
     }
 
     protected function auditable(array $attributes): array
@@ -166,14 +186,20 @@ abstract class AdminResourceController extends Controller
             ->when($roles, fn ($q) => $q->whereIn('role', $roles))
             ->orderBy('name')
             ->get(['id', 'name', 'role'])
-            ->map(fn (User $u) => ['value' => $u->id, 'label' => "{$u->name} (" . str_replace('_', ' ', $u->role) . ')'])
+            ->map(fn (User $u) => ['value' => $u->id, 'label' => "{$u->name} (" . self::label($u->role) . ')'])
             ->all();
+    }
+
+    /** "security_reviewer" → "Security reviewer", translated */
+    public static function label(string $value): string
+    {
+        return __(ucfirst(str_replace('_', ' ', $value)));
     }
 
     protected function options(array $values): array
     {
         return array_map(
-            fn ($v) => ['value' => $v, 'label' => ucfirst(str_replace('_', ' ', $v))],
+            fn ($v) => ['value' => $v, 'label' => self::label($v)],
             $values
         );
     }

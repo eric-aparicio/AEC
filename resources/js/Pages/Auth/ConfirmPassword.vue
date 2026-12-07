@@ -1,10 +1,7 @@
 <script setup>
 import GuestLayout from '@/Layouts/GuestLayout.vue';
-import InputError from '@/Components/InputError.vue';
-import InputLabel from '@/Components/InputLabel.vue';
-import PrimaryButton from '@/Components/PrimaryButton.vue';
-import TextInput from '@/Components/TextInput.vue';
 import { Head, useForm } from '@inertiajs/vue3';
+import { t } from '@/i18n.js';
 
 const form = useForm({
     password: '',
@@ -19,36 +16,38 @@ const submit = () => {
 
 <template>
     <GuestLayout>
-        <Head title="Confirm Password" />
+        <Head :title="t('Confirm password')" />
 
-        <div class="mb-4 text-sm text-gray-600">
-            This is a secure area of the application. Please confirm your
-            password before continuing.
-        </div>
+        <form @submit.prevent="submit" class="auth-form">
+            <h2 class="form-title" style="margin-bottom: 8px; font-size: 20px; font-weight: 600;">{{ t('Confirm password') }}</h2>
+            <p class="text-muted-sm" style="margin-bottom: 20px;">
+                {{ t('This is a secure area of the application. Please confirm your password before continuing.') }}
+            </p>
 
-        <form @submit.prevent="submit">
-            <div>
-                <InputLabel for="password" value="Password" />
-                <TextInput
+            <div class="form-group">
+                <label for="password" class="form-label">{{ t('Password') }}</label>
+                <input
                     id="password"
                     type="password"
-                    class="mt-1 block w-full"
+                    class="form-input"
                     v-model="form.password"
                     required
                     autocomplete="current-password"
                     autofocus
+                    placeholder="••••••••"
                 />
-                <InputError class="mt-2" :message="form.errors.password" />
+                <div v-if="form.errors.password" class="field-error">{{ form.errors.password }}</div>
             </div>
 
-            <div class="mt-4 flex justify-end">
-                <PrimaryButton
-                    class="ms-4"
-                    :class="{ 'opacity-25': form.processing }"
+            <div style="margin-top: 24px;">
+                <button
+                    type="submit"
+                    class="btn btn-primary"
+                    style="width: 100%; justify-content: center;"
                     :disabled="form.processing"
                 >
-                    Confirm
-                </PrimaryButton>
+                    {{ t('Confirm') }}
+                </button>
             </div>
         </form>
     </GuestLayout>

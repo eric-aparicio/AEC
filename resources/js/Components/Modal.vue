@@ -1,5 +1,6 @@
 <script setup>
 import { onMounted, onUnmounted, watch } from 'vue';
+import { t } from '@/i18n.js';
 
 const props = defineProps({
     show:      { type: Boolean, default: false },
@@ -38,7 +39,7 @@ watch(() => props.show, (val) => {
                     <!-- Header -->
                     <div class="modal-header">
                         <h3 class="modal-title"><slot name="title" /></h3>
-                        <button v-if="closeable" class="modal-close-btn" @click="close" title="Close">×</button>
+                        <button v-if="closeable" class="modal-close-btn" @click="close" :title="t('Close')">×</button>
                     </div>
                     <!-- Body -->
                     <div class="modal-body">

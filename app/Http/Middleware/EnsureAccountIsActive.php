@@ -24,7 +24,7 @@ class EnsureAccountIsActive
             $request->session()->regenerateToken();
 
             return redirect()->route('login')->withErrors([
-                'email' => 'Your account or organization has been deactivated.',
+                'email' => __('Your account or organization has been deactivated.'),
             ]);
         }
 

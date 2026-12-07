@@ -116,19 +116,19 @@ class ExceptionRequestController extends Controller
         $exception = $this->service->update($exception, $this->validateExceptionData($request), $user);
 
         if (! $request->boolean('submit')) {
-            return redirect()->route('exceptions.show', $exception->id)->with('success', 'Draft updated.');
+            return redirect()->route('exceptions.show', $exception->id)->with('success', __('Draft updated.'));
         }
 
         try {
             $exception = $this->service->submit($exception, $user);
         } catch (WorkflowException $e) {
             return redirect()->route('exceptions.show', $exception->id)
-                             ->with('error', "Draft updated, but it could not be submitted: {$e->getMessage()}");
+                             ->with('error', __('Draft updated, but it could not be submitted: :reason', ['reason' => $e->getMessage()]));
         }
 
         return redirect()->route('exceptions.show', $exception->id)->with('success', $exception->is_break_glass
-            ? "Break-glass {$exception->human_readable_id} activated. A post-hoc security review is required within 24h."
-            : "Exception {$exception->human_readable_id} submitted for approval.");
+            ? __('Break-glass :id activated. A post-hoc security review is required within 24h.', ['id' => $exception->human_readable_id])
+            : __('Exception :id submitted for approval.', ['id' => $exception->human_readable_id]));
     }
 
     /**
@@ -140,7 +140,7 @@ class ExceptionRequestController extends Controller
 
         $this->service->delete($exception, Auth::user());
 
-        return redirect()->route('exceptions.index')->with('success', "Draft {$exception->human_readable_id} deleted.");
+        return redirect()->route('exceptions.index')->with('success', __('Draft :id deleted.', ['id' => $exception->human_readable_id]));
     }
 
     /**
@@ -157,7 +157,7 @@ class ExceptionRequestController extends Controller
 
         $this->service->overrideRisk($exception, Auth::user(), (int) $data['score'], $data['justification']);
 
-        return back()->with('success', 'Risk score adjusted.');
+        return back()->with('success', __('Risk score adjusted.'));
     }
 
     /**
@@ -176,7 +176,7 @@ class ExceptionRequestController extends Controller
 
         $this->service->addAttachment($exception, Auth::user(), $request->file('file'), $data);
 
-        return back()->with('success', 'File uploaded.');
+        return back()->with('success', __('File uploaded.'));
     }
 
     /**
@@ -205,7 +205,7 @@ class ExceptionRequestController extends Controller
 
         $this->service->updateWatchers($exception, Auth::user(), $data['watchers']);
 
-        return back()->with('success', 'Watchers updated.');
+        return back()->with('success', __('Watchers updated.'));
     }
 
     /**
@@ -216,7 +216,7 @@ class ExceptionRequestController extends Controller
         $this->authorize('archive', $exception);
         $this->service->archive($exception, Auth::user());
 
-        return back()->with('success', 'Exception archived.');
+        return back()->with('success', __('Exception archived.'));
     }
 
     /**
@@ -229,7 +229,7 @@ class ExceptionRequestController extends Controller
         $data = $request->validate(['notes' => 'required|string|min:10|max:2000']);
         $this->service->confirmPeriodicReview($exception, Auth::user(), $data['notes']);
 
-        return back()->with('success', 'Periodic review recorded.');
+        return back()->with('success', __('Periodic review recorded.'));
     }
 
     protected function formProps(): array
@@ -249,13 +249,13 @@ class ExceptionRequestController extends Controller
             'businessUnits' => BusinessUnit::select('id', 'name')->get(),
             'controlTypes'  => CompensatingControl::TYPES,
             'types'         => [
-                ExceptionRequest::TYPE_ACCESS_ELEVATION => 'Access Elevation',
-                ExceptionRequest::TYPE_MFA_EXCEPTION    => 'MFA Exception',
-                ExceptionRequest::TYPE_VENDOR_ACCESS    => 'Vendor Access',
-                ExceptionRequest::TYPE_BREAK_GLASS      => 'Break-Glass (Emergency)',
-                ExceptionRequest::TYPE_SOD_EXCEPTION    => 'Segregation of Duties Exception',
-                ExceptionRequest::TYPE_SHADOW_IT        => 'Controlled Shadow IT',
-                ExceptionRequest::TYPE_LEGACY_SYSTEM    => 'Legacy System',
+                ExceptionRequest::TYPE_ACCESS_ELEVATION => __('Access Elevation'),
+                ExceptionRequest::TYPE_MFA_EXCEPTION    => __('MFA Exception'),
+                ExceptionRequest::TYPE_VENDOR_ACCESS    => __('Vendor Access'),
+                ExceptionRequest::TYPE_BREAK_GLASS      => __('Break-Glass (Emergency)'),
+                ExceptionRequest::TYPE_SOD_EXCEPTION    => __('Segregation of Duties Exception'),
+                ExceptionRequest::TYPE_SHADOW_IT        => __('Controlled Shadow IT'),
+                ExceptionRequest::TYPE_LEGACY_SYSTEM    => __('Legacy System'),
             ],
         ];
     }
@@ -315,7 +315,7 @@ class ExceptionRequestController extends Controller
 
         if (! $request->boolean('submit', true)) {
             return redirect()->route('exceptions.show', $exception->id)
-                             ->with('success', "Draft {$exception->human_readable_id} saved.");
+                             ->with('success', __('Draft :id saved.', ['id' => $exception->human_readable_id]));
         }
 
         try {
@@ -323,12 +323,12 @@ class ExceptionRequestController extends Controller
         } catch (WorkflowException $e) {
             // Keep the draft so the requester can fix it from the detail page
             return redirect()->route('exceptions.show', $exception->id)
-                             ->with('error', "Draft {$exception->human_readable_id} saved, but it could not be submitted: {$e->getMessage()}");
+                             ->with('error', __('Draft :id saved, but it could not be submitted: :reason', ['id' => $exception->human_readable_id, 'reason' => $e->getMessage()]));
         }
 
         $message = $exception->is_break_glass
-            ? "Break-glass {$exception->human_readable_id} activated. A post-hoc security review is required within 24h."
-            : "Exception {$exception->human_readable_id} submitted for approval.";
+            ? __('Break-glass :id activated. A post-hoc security review is required within 24h.', ['id' => $exception->human_readable_id])
+            : __('Exception :id submitted for approval.', ['id' => $exception->human_readable_id]);
 
         return redirect()->route('exceptions.show', $exception->id)->with('success', $message);
     }
@@ -413,8 +413,8 @@ class ExceptionRequestController extends Controller
 
         return redirect()->route('exceptions.show', $exception->id)
                          ->with('success', $exception->is_break_glass
-                             ? 'Break-glass activated.'
-                             : 'Exception submitted for approval.');
+                             ? __('Break-glass activated.')
+                             : __('Exception submitted for approval.'));
     }
 
     /**
@@ -431,7 +431,7 @@ class ExceptionRequestController extends Controller
         $this->service->revoke($exception, Auth::user(), $data['reason']);
 
         return redirect()->route('exceptions.show', $exception->id)
-                         ->with('success', 'Exception revoked.');
+                         ->with('success', __('Exception revoked.'));
     }
 
     /**
@@ -448,7 +448,7 @@ class ExceptionRequestController extends Controller
         $this->service->close($exception, Auth::user(), $data['closure_evidence'] ?? null);
 
         return redirect()->route('exceptions.show', $exception->id)
-                         ->with('success', 'Exception closed successfully.');
+                         ->with('success', __('Exception closed successfully.'));
     }
 
     /**
@@ -465,7 +465,7 @@ class ExceptionRequestController extends Controller
 
         $this->service->addControl($exception, Auth::user(), $data);
 
-        return back()->with('success', 'Compensating control added.');
+        return back()->with('success', __('Compensating control added.'));
     }
 
     /**
@@ -478,7 +478,7 @@ class ExceptionRequestController extends Controller
 
         $this->service->verifyControl($control, Auth::user());
 
-        return back()->with('success', 'Compensating control verified.');
+        return back()->with('success', __('Compensating control verified.'));
     }
 
     /**
@@ -495,7 +495,7 @@ class ExceptionRequestController extends Controller
 
         $this->service->reviewBreakGlass($exception, Auth::user(), (bool) $data['incident'], $data['notes']);
 
-        return back()->with('success', 'Break-glass review recorded.');
+        return back()->with('success', __('Break-glass review recorded.'));
     }
 
     /**
@@ -513,7 +513,7 @@ class ExceptionRequestController extends Controller
 
         $this->service->requestExtension($exception, Auth::user(), $data);
 
-        return back()->with('success', 'Extension requested.');
+        return back()->with('success', __('Extension requested.'));
     }
 
     /**
@@ -531,7 +531,7 @@ class ExceptionRequestController extends Controller
 
         $this->service->decideExtension($extension, Auth::user(), $data['decision'], $data['comment'] ?? null);
 
-        return back()->with('success', $data['decision'] === 'approve' ? 'Extension approved.' : 'Extension rejected.');
+        return back()->with('success', $data['decision'] === 'approve' ? __('Extension approved.') : __('Extension rejected.'));
     }
 
     // -----------------------------------------------------------------------

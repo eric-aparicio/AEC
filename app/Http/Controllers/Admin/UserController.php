@@ -84,24 +84,24 @@ class UserController extends AdminResourceController
         if (! $model) {
             $tenant = $actor->tenant;
             if ($tenant->max_users && User::count() >= $tenant->max_users) {
-                throw new WorkflowException("Your plan allows up to {$tenant->max_users} users.");
+                throw new WorkflowException(__('Your plan allows up to :max users.', ['max' => $tenant->max_users]));
             }
             return;
         }
 
         if (($data['manager_id'] ?? null) === $model->getKey()) {
-            throw new WorkflowException('A user cannot be their own manager.');
+            throw new WorkflowException(__('A user cannot be their own manager.'));
         }
 
         $losesAdmin = $model->role === User::ROLE_TENANT_ADMIN
             && ($data['role'] !== User::ROLE_TENANT_ADMIN || ! ($data['is_active'] ?? true));
 
         if ($model->getKey() === $actor->id && ($losesAdmin || ! ($data['is_active'] ?? true))) {
-            throw new WorkflowException('You cannot deactivate yourself or remove your own administrator role.');
+            throw new WorkflowException(__('You cannot deactivate yourself or remove your own administrator role.'));
         }
 
         if ($losesAdmin && User::where('role', User::ROLE_TENANT_ADMIN)->where('is_active', true)->count() <= 1) {
-            throw new WorkflowException('The organization must keep at least one active administrator.');
+            throw new WorkflowException(__('The organization must keep at least one active administrator.'));
         }
     }
 

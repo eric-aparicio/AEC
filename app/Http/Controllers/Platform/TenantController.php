@@ -86,7 +86,7 @@ class TenantController extends AdminResourceController
     protected function guard(Request $request, ?Model $model, array $data): void
     {
         if ($model && $model->getKey() === Auth::user()->tenant_id && ! ($data['is_active'] ?? false)) {
-            throw new WorkflowException('You cannot suspend the platform organization.');
+            throw new WorkflowException(__('You cannot suspend the platform organization.'));
         }
     }
 
