@@ -641,7 +641,24 @@ class ExceptionWorkflowTest extends TestCase
         $this->decide($this->security, $this->currentStep($exception), 'approve');
         Notification::assertSentTo($this->requester, ExceptionEvent::class, fn ($n) => $n->eventType === 'request_approved');
 
-        $this->assertSame(3, NotificationLog::allTenants()->where('status', 'sent')->count());
+        // Faked: queued but never delivered
+        $this->assertSame(3, NotificationLog::allTenants()->where('status', 'queued')->count());
+    }
+
+    public function test_queued_notifications_are_marked_sent_or_failed(): void
+    {
+        // Real delivery through the (sync) queue and the array mailer
+        $exception = $this->createAs($this->requester);
+        $log = NotificationLog::allTenants()->where('recipient_id', $this->manager->id)->firstOrFail();
+        $this->assertSame('sent', $log->status);
+        $this->assertNotNull($log->sent_at);
+
+        $notification = new ExceptionEvent($exception, 'approval_pending', 'Subject', ['Line']);
+        $this->assertInstanceOf(\Illuminate\Contracts\Queue\ShouldQueue::class, $notification);
+        $notification->logId = $log->id;
+        $notification->failed(new \RuntimeException('SMTP down'));
+        $this->assertSame('failed', $log->fresh()->status);
+        $this->assertSame('SMTP down', $log->fresh()->error_message);
     }
 
     public function test_notification_mail_renders_with_a_link_to_the_exception(): void

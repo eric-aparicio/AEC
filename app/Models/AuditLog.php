@@ -77,19 +77,42 @@ class AuditLog extends Model
         ?string $actorId,
         string  $createdAt,
         ?array  $oldValue,
-        ?array  $newValue
+        ?array  $newValue,
+        bool    $canonical = true
     ): string {
         $previousHash = $previousHash ?? hash('sha256', 'GENESIS');
+        $encode = $canonical ? [static::class, 'canonicalJson'] : 'json_encode';
         $payload = implode('|', [
             $previousHash,
             $entityId,
             $action,
             $actorId ?? 'system',
             $createdAt,
-            json_encode($oldValue),
-            json_encode($newValue),
+            $encode($oldValue),
+            $encode($newValue),
         ]);
         return hash('sha256', $payload);
+    }
+
+    /**
+     * JSON with object keys sorted recursively. Databases do not preserve
+     * key order (MySQL's JSON type reorders keys), so the hash must not
+     * depend on it.
+     */
+    public static function canonicalJson(mixed $value): string
+    {
+        $sort = function (mixed $v) use (&$sort) {
+            if (! is_array($v)) {
+                return $v;
+            }
+            $v = array_map($sort, $v);
+            if (! array_is_list($v)) {
+                ksort($v, SORT_STRING);
+            }
+            return $v;
+        };
+
+        return json_encode($sort($value));
     }
 
     /**
@@ -186,17 +209,19 @@ class AuditLog extends Model
         $corrupted    = [];
 
         foreach ($logs as $log) {
-            $expected = static::computeHash(
+            $args = [
                 $previousHash,
                 $log->entity_id,
                 $log->action,
                 $log->actor_id,
                 $log->created_at->toISOString(),
                 $log->old_value,
-                $log->new_value
-            );
+                $log->new_value,
+            ];
 
-            if ($expected !== $log->hash) {
+            // Entries written before canonical encoding use plain json_encode
+            if (static::computeHash(...$args) !== $log->hash
+                && static::computeHash(...[...$args, false]) !== $log->hash) {
                 $corrupted[] = $log->id;
             }
 

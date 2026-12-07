@@ -141,27 +141,27 @@ class Notifier
 
         DB::afterCommit(function () use ($exception, $recipients, $event, $subject, $lines, $actionText) {
             foreach ($recipients as $user) {
-                $status = 'sent';
-                $error  = null;
-                try {
-                    $user->notify(new ExceptionEvent($exception, $event, $subject, $lines, $actionText));
-                } catch (\Throwable $e) {
-                    $status = 'failed';
-                    $error  = mb_substr($e->getMessage(), 0, 1000);
-                    Log::warning("AEC notification '{$event}' to {$user->email} failed: {$error}");
-                }
-
-                NotificationLog::allTenants()->create([
+                $log = NotificationLog::allTenants()->create([
                     'tenant_id'            => $exception->tenant_id,
                     'exception_request_id' => $exception->id,
                     'recipient_id'         => $user->id,
                     'channel'              => 'email',
                     'event_type'           => $event,
                     'subject'              => $subject,
-                    'status'               => $status,
-                    'sent_at'              => $status === 'sent' ? now() : null,
-                    'error_message'        => $error,
+                    'status'               => 'queued',
                 ]);
+
+                $notification = new ExceptionEvent($exception, $event, $subject, $lines, $actionText);
+                $notification->logId = $log->id;
+
+                try {
+                    // Queued; marked "sent" by the NotificationSent listener
+                    $user->notify($notification);
+                } catch (\Throwable $e) {
+                    // Queue backend unavailable, or a synchronous send failed
+                    $log->update(['status' => 'failed', 'error_message' => mb_substr($e->getMessage(), 0, 1000)]);
+                    Log::warning("AEC notification '{$event}' to {$user->email} failed: {$e->getMessage()}");
+                }
             }
         });
     }

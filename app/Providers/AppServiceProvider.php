@@ -33,6 +33,14 @@ class AppServiceProvider extends ServiceProvider
         Gate::define('administer', fn (\App\Models\User $user) => $user->isTenantAdmin());
         Gate::define('platform', fn (\App\Models\User $user) => $user->isPlatformAdmin());
 
+        // Mark queued e-mails as delivered
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Notifications\Events\NotificationSent::class, function ($event) {
+            if ($event->notification instanceof \App\Notifications\ExceptionEvent && $event->notification->logId) {
+                \App\Models\NotificationLog::allTenants()->whereKey($event->notification->logId)
+                    ->update(['status' => 'sent', 'sent_at' => now()]);
+            }
+        });
+
         // Track last sign-in (shown in user administration)
         \Illuminate\Support\Facades\Event::listen(\Illuminate\Auth\Events\Login::class, function ($event) {
             $event->user->forceFill([

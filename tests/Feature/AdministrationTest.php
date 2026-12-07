@@ -143,7 +143,9 @@ class AdministrationTest extends TestCase
         ])->assertSessionHas('success');
 
         $rule = ApprovalRule::firstOrFail();
-        $this->assertSame(['environment' => ['prod'], 'has_vendor' => true], $rule->conditions);
+        $conditions = $rule->conditions;
+        ksort($conditions); // key order is not preserved by MySQL's JSON type
+        $this->assertSame(['environment' => ['prod'], 'has_vendor' => true], $conditions);
         $this->assertTrue($rule->steps_config[0]['is_quorum']);
         $this->assertSame(2, $rule->steps_config[0]['quorum_required_count']);
         $this->assertSame($this->admin->id, $rule->steps_config[1]['approver_id']);
