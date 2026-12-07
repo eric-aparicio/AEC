@@ -28,6 +28,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::put('/{exception}',       [ExceptionRequestController::class, 'update'])->name('update');
         Route::delete('/{exception}',    [ExceptionRequestController::class, 'destroy'])->name('destroy');
         Route::post('/{exception}/risk-override', [ExceptionRequestController::class, 'overrideRisk'])->name('risk-override');
+        Route::put('/{exception}/watchers',        [ExceptionRequestController::class, 'updateWatchers'])->name('watchers.update');
+        Route::post('/{exception}/archive',        [ExceptionRequestController::class, 'archive'])->name('archive');
+        Route::post('/{exception}/periodic-review', [ExceptionRequestController::class, 'periodicReview'])->name('periodic-review');
         Route::post('/{exception}/attachments',                [ExceptionRequestController::class, 'storeAttachment'])->name('attachments.store');
         Route::get('/{exception}/attachments/{attachment}',    [ExceptionRequestController::class, 'downloadAttachment'])->name('attachments.show');
         // State transitions
@@ -60,6 +63,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
     // Tenant administration (tenant_admin only)
     Route::prefix('admin')->name('admin.')->middleware('can:administer')->group(function () {
         Route::redirect('/', '/admin/users')->name('index');
+        Route::get('/organization', [\App\Http\Controllers\Admin\OrganizationController::class, 'edit'])->name('organization.edit');
+        Route::put('/organization', [\App\Http\Controllers\Admin\OrganizationController::class, 'update'])->name('organization.update');
         foreach ([
             'users'          => \App\Http\Controllers\Admin\UserController::class,
             'assets'         => \App\Http\Controllers\Admin\AssetController::class,
@@ -74,6 +79,12 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::post('/rules',           [\App\Http\Controllers\Admin\ApprovalRuleController::class, 'store'])->name('rules.store');
         Route::put('/rules/{rule}',     [\App\Http\Controllers\Admin\ApprovalRuleController::class, 'update'])->name('rules.update');
         Route::delete('/rules/{rule}',  [\App\Http\Controllers\Admin\ApprovalRuleController::class, 'destroy'])->name('rules.destroy');
+    });
+
+    // Platform administration (platform_admin only)
+    Route::prefix('platform')->name('platform.')->middleware('can:platform')->group(function () {
+        Route::get('/tenants',      [\App\Http\Controllers\Platform\TenantController::class, 'index'])->name('tenants.index');
+        Route::put('/tenants/{id}', [\App\Http\Controllers\Platform\TenantController::class, 'update'])->name('tenants.update')->whereUuid('id');
     });
 
     // Profile

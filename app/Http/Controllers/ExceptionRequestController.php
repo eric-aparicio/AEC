@@ -37,6 +37,14 @@ class ExceptionRequestController extends Controller
         $query = ExceptionRequest::with(['requester', 'asset', 'vendor', 'riskAssessment'])
                                   ->orderBy('date_end', 'asc');
 
+        // Archived requests are hidden unless explicitly requested
+        if ($request->input('state') !== ExceptionRequest::STATE_ARCHIVED) {
+            $query->where('state', '!=', ExceptionRequest::STATE_ARCHIVED);
+        }
+        if ($request->filled('tag')) {
+            $query->whereJsonContains('tags', (string) $request->input('tag'));
+        }
+
         // Apply filters
         foreach (['state', 'type', 'criticality', 'environment'] as $filter) {
             if ($request->filled($filter)) {
@@ -63,7 +71,7 @@ class ExceptionRequestController extends Controller
 
         return Inertia::render('Exceptions/Index', [
             'exceptions' => $exceptions,
-            'filters'    => $request->only(['state', 'type', 'criticality', 'environment', 'search']),
+            'filters'    => $request->only(['state', 'type', 'criticality', 'environment', 'search', 'tag']),
             'stats'      => $this->getDashboardStats($user),
         ]);
     }
@@ -73,6 +81,7 @@ class ExceptionRequestController extends Controller
      */
     public function create(): Response
     {
+        $this->authorize('create', ExceptionRequest::class);
         return Inertia::render('Exceptions/Create', $this->formProps());
     }
 
@@ -86,7 +95,7 @@ class ExceptionRequestController extends Controller
         return Inertia::render('Exceptions/Create', $this->formProps() + [
             'exception' => $exception->only([
                 'id', 'human_readable_id', 'type', 'title', 'business_justification', 'technical_justification',
-                'asset_target_id', 'vendor_id', 'business_unit_id', 'environment',
+                'asset_target_id', 'vendor_id', 'business_unit_id', 'environment', 'tags',
             ]) + [
                 'date_start' => $exception->date_start->toDateString(),
                 'date_end'   => $exception->date_end->toDateString(),
@@ -182,6 +191,47 @@ class ExceptionRequestController extends Controller
         return Storage::disk('local')->download($attachment->disk_path, $attachment->filename);
     }
 
+    /**
+     * PUT /exceptions/{id}/watchers
+     */
+    public function updateWatchers(Request $request, ExceptionRequest $exception)
+    {
+        $this->authorize('manageWatchers', $exception);
+
+        $data = $request->validate([
+            'watchers'   => 'present|array|max:20',
+            'watchers.*' => ['uuid', Rule::exists('users', 'id')->where('tenant_id', Auth::user()->tenant_id)->whereNull('deleted_at')],
+        ]);
+
+        $this->service->updateWatchers($exception, Auth::user(), $data['watchers']);
+
+        return back()->with('success', 'Watchers updated.');
+    }
+
+    /**
+     * POST /exceptions/{id}/archive
+     */
+    public function archive(ExceptionRequest $exception)
+    {
+        $this->authorize('archive', $exception);
+        $this->service->archive($exception, Auth::user());
+
+        return back()->with('success', 'Exception archived.');
+    }
+
+    /**
+     * POST /exceptions/{id}/periodic-review
+     */
+    public function periodicReview(Request $request, ExceptionRequest $exception)
+    {
+        $this->authorize('periodicReview', $exception);
+
+        $data = $request->validate(['notes' => 'required|string|min:10|max:2000']);
+        $this->service->confirmPeriodicReview($exception, Auth::user(), $data['notes']);
+
+        return back()->with('success', 'Periodic review recorded.');
+    }
+
     protected function formProps(): array
     {
         return [
@@ -199,13 +249,13 @@ class ExceptionRequestController extends Controller
             'businessUnits' => BusinessUnit::select('id', 'name')->get(),
             'controlTypes'  => CompensatingControl::TYPES,
             'types'         => [
-                ExceptionRequest::TYPE_ACCESS_ELEVATION => 'Elevación de Privilegios',
-                ExceptionRequest::TYPE_MFA_EXCEPTION    => 'Excepción de MFA',
-                ExceptionRequest::TYPE_VENDOR_ACCESS    => 'Acceso de Proveedor',
-                ExceptionRequest::TYPE_BREAK_GLASS      => 'Break-Glass (Emergencia)',
-                ExceptionRequest::TYPE_SOD_EXCEPTION    => 'Excepción de Segregación de Funciones',
-                ExceptionRequest::TYPE_SHADOW_IT        => 'Shadow IT Controlado',
-                ExceptionRequest::TYPE_LEGACY_SYSTEM    => 'Sistema Legacy',
+                ExceptionRequest::TYPE_ACCESS_ELEVATION => 'Access Elevation',
+                ExceptionRequest::TYPE_MFA_EXCEPTION    => 'MFA Exception',
+                ExceptionRequest::TYPE_VENDOR_ACCESS    => 'Vendor Access',
+                ExceptionRequest::TYPE_BREAK_GLASS      => 'Break-Glass (Emergency)',
+                ExceptionRequest::TYPE_SOD_EXCEPTION    => 'Segregation of Duties Exception',
+                ExceptionRequest::TYPE_SHADOW_IT        => 'Controlled Shadow IT',
+                ExceptionRequest::TYPE_LEGACY_SYSTEM    => 'Legacy System',
             ],
         ];
     }
@@ -258,6 +308,7 @@ class ExceptionRequestController extends Controller
     {
         /** @var User $user */
         $user = Auth::user();
+        $this->authorize('create', ExceptionRequest::class);
         $data = $this->validateExceptionData($request);
 
         $exception = $this->service->create($data, $user);
@@ -305,6 +356,7 @@ class ExceptionRequestController extends Controller
             'extensionRequests.requestedBy',
             'attachments.uploader',
             'auditLogs.actor',
+            'lastPeriodicReviewer:id,name',
         ]);
 
         // Hide private attachments from people not allowed to see them
@@ -319,6 +371,11 @@ class ExceptionRequestController extends Controller
         return Inertia::render('Exceptions/Show', [
             'exception'      => $exception,
             'controlTypes'   => CompensatingControl::TYPES,
+            'watchers'       => User::whereIn('id', $exception->watchers ?? [])->get(['id', 'name', 'role']),
+            'watcherOptions' => $user->can('manageWatchers', $exception)
+                ? User::where('is_active', true)->where('id', '!=', $exception->requester_id)->orderBy('name')->get(['id', 'name', 'role'])
+                : [],
+            'periodicReviewDue' => $exception->isPeriodicReviewDue($exception->tenant->periodic_review_days),
             'delegates'      => $decidableStepIds->isEmpty() ? [] : User::where('is_active', true)
                 ->whereIn('role', [User::ROLE_MANAGER, User::ROLE_SECURITY_REVIEWER, User::ROLE_ASSET_OWNER, User::ROLE_TENANT_ADMIN])
                 ->whereNotIn('id', [$user->id, $exception->requester_id])
@@ -337,6 +394,9 @@ class ExceptionRequestController extends Controller
                 'delete'             => $user->can('delete', $exception),
                 'overrideRisk'       => $user->can('overrideRisk', $exception),
                 'attach'             => $user->can('attach', $exception),
+                'manageWatchers'     => $user->can('manageWatchers', $exception),
+                'archive'            => $user->can('archive', $exception),
+                'periodicReview'     => $user->can('periodicReview', $exception),
                 'decideStepIds'      => $decidableStepIds,
             ],
         ]);

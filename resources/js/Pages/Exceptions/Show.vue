@@ -33,6 +33,12 @@
           @click="showCloseModal = true"
           class="btn btn-secondary"
         >Close Exception</button>
+        <button
+          v-if="can.archive"
+          @click="archiveException"
+          class="btn btn-ghost"
+          :disabled="archiveForm.processing"
+        >Archive</button>
       </div>
     </template>
 
@@ -58,7 +64,46 @@
             <span>Requester: <strong>{{ exception.requester?.name }}</strong></span>
             <span>Expires: <strong :class="expiryClass(exception.date_end)">{{ formatDate(exception.date_end) }}</strong></span>
             <span v-if="exception.vendor">Vendor: <strong>{{ exception.vendor.name }}</strong></span>
+            <span v-if="exception.anonymized_at">Anonymized: <strong>{{ formatDate(exception.anonymized_at) }}</strong></span>
           </div>
+          <div v-if="exception.tags?.length" class="tag-row">
+            <Link
+              v-for="tag in exception.tags"
+              :key="tag"
+              :href="route('exceptions.index', { tag })"
+              class="tag-chip"
+            >#{{ tag }}</Link>
+          </div>
+        </div>
+
+        <!-- Periodic access review -->
+        <div
+          class="detail-card"
+          :class="{ 'review-due-card': periodicReviewDue }"
+          v-if="periodicReviewDue || exception.last_periodic_review_at"
+        >
+          <h2 class="section-title">
+            Periodic Review
+            <span v-if="periodicReviewDue" class="review-due-pill">Due</span>
+          </h2>
+          <p class="text-muted-sm">
+            <template v-if="exception.last_periodic_review_at">
+              Last reviewed {{ formatRelative(exception.last_periodic_review_at) }}
+              <template v-if="exception.last_periodic_reviewer"> by {{ exception.last_periodic_reviewer.name }}</template>.
+            </template>
+            <template v-else>Not reviewed since approval.</template>
+            <template v-if="periodicReviewDue"> This exception must be re-certified: confirm it is still needed and its controls are effective, or revoke it.</template>
+          </p>
+          <form v-if="can.periodicReview && periodicReviewDue" @submit.prevent="submitPeriodicReview" class="mt-3">
+            <div class="form-group">
+              <label class="form-label">Review notes <span class="required">*</span></label>
+              <textarea v-model="periodicForm.notes" rows="2" class="form-textarea" placeholder="Still required because… controls checked…" />
+              <div v-if="periodicForm.errors.notes" class="field-error">{{ periodicForm.errors.notes }}</div>
+            </div>
+            <button type="submit" class="btn btn-secondary btn-sm" :disabled="periodicForm.processing">
+              {{ periodicForm.processing ? 'Saving…' : 'Confirm still required' }}
+            </button>
+          </form>
         </div>
 
         <!-- Break-glass post-hoc review -->
@@ -258,6 +303,30 @@
 
       <!-- Right: Audit Timeline -->
       <aside class="detail-sidebar">
+        <div class="sidebar-card" v-if="watchers.length || can.manageWatchers">
+          <h2 class="section-title">Watchers</h2>
+          <p v-if="!watchers.length" class="text-muted-sm" style="margin-bottom:10px">Nobody else is notified about this exception.</p>
+          <div class="watcher-list">
+            <div v-for="w in watchers" :key="w.id" class="watcher-item">
+              <span>{{ w.name }}<span class="watcher-role">{{ w.role.replace(/_/g, ' ') }}</span></span>
+              <button
+                v-if="can.manageWatchers"
+                class="tag-remove"
+                :aria-label="`Remove ${w.name}`"
+                @click="saveWatchers(watchers.map(x => x.id).filter(id => id !== w.id))"
+              >×</button>
+            </div>
+          </div>
+          <div v-if="can.manageWatchers && availableWatchers.length" class="watcher-add">
+            <select v-model="newWatcher" class="form-select">
+              <option value="">Add a watcher…</option>
+              <option v-for="u in availableWatchers" :key="u.id" :value="u.id">{{ u.name }}</option>
+            </select>
+            <button class="btn btn-secondary btn-sm" :disabled="!newWatcher || watcherForm.processing" @click="saveWatchers([...watchers.map(x => x.id), newWatcher])">Add</button>
+          </div>
+          <div v-if="watcherForm.errors.watchers" class="field-error">{{ watcherForm.errors.watchers }}</div>
+        </div>
+
         <div class="sidebar-card">
           <h2 class="section-title">Audit Timeline</h2>
           <div class="timeline">
@@ -447,7 +516,40 @@ const props = defineProps({
   can:          { type: Object, default: () => ({}) },
   delegates:    { type: Array,  default: () => [] },
   controlTypes: { type: Array,  default: () => [] },
+  watchers:          { type: Array,   default: () => [] },
+  watcherOptions:    { type: Array,   default: () => [] },
+  periodicReviewDue: { type: Boolean, default: false },
 })
+
+// ── Watchers ─────────────────────────────────────────────────────────────────
+const newWatcher  = ref('')
+const watcherForm = useForm({ watchers: [] })
+const availableWatchers = computed(() =>
+  props.watcherOptions.filter(u => !props.watchers.some(w => w.id === u.id))
+)
+const saveWatchers = (ids) => {
+  watcherForm.watchers = ids
+  watcherForm.put(route('exceptions.watchers.update', props.exception.id), {
+    preserveScroll: true,
+    onSuccess: () => { newWatcher.value = '' },
+  })
+}
+
+// ── Archive ──────────────────────────────────────────────────────────────────
+const archiveForm = useForm({})
+const archiveException = () => {
+  if (!confirm('Archive this exception? It will be hidden from the default list.')) return
+  archiveForm.post(route('exceptions.archive', props.exception.id))
+}
+
+// ── Periodic review ──────────────────────────────────────────────────────────
+const periodicForm = useForm({ notes: '' })
+const submitPeriodicReview = () => {
+  periodicForm.post(route('exceptions.periodic-review', props.exception.id), {
+    preserveScroll: true,
+    onSuccess: () => periodicForm.reset(),
+  })
+}
 
 
 // ── Submit for Approval ──────────────────────────────────────────────────────
@@ -628,11 +730,11 @@ const formatStepState = (state) => ({
 }[state] ?? state)
 
 const actionClass = (action) => ({
-  'dot-create':   ['created', 'updated', 'attachment_added', 'control_added'].includes(action),
-  'dot-approve':  ['approval_decision', 'control_verified', 'extension_approved', 'break_glass_reviewed'].includes(action),
-  'dot-warning':  ['break_glass_activated', 'escalated', 'risk_overridden', 'break_glass_review_overdue'].includes(action),
-  'dot-danger':   ['revoked', 'extension_rejected'].includes(action),
-  'dot-success':  ['closed'].includes(action),
+  'dot-create':   ['created', 'updated', 'attachment_added', 'control_added', 'watchers_updated'].includes(action),
+  'dot-approve':  ['approval_decision', 'control_verified', 'extension_approved', 'break_glass_reviewed', 'periodic_review'].includes(action),
+  'dot-warning':  ['break_glass_activated', 'escalated', 'risk_overridden', 'break_glass_review_overdue', 'periodic_review_due'].includes(action),
+  'dot-danger':   ['revoked', 'extension_rejected', 'anonymized'].includes(action),
+  'dot-success':  ['closed', 'archived'].includes(action),
   'dot-default':  true,
 })
 

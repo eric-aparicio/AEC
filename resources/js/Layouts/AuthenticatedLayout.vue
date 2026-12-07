@@ -41,6 +41,14 @@
           Audit Log
         </NavItem>
         <NavItem
+          v-if="user?.role === 'platform_admin'"
+          :href="route('platform.tenants.index')"
+          :active="isActive('platform')"
+          icon="settings"
+        >
+          Platform
+        </NavItem>
+        <NavItem
           v-if="user?.role === 'tenant_admin'"
           :href="route('admin.users.index')"
           :active="isActive('admin')"

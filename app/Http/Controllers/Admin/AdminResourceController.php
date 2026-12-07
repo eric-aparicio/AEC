@@ -62,6 +62,11 @@ abstract class AdminResourceController extends Controller
     {
     }
 
+    protected function canCreate(): bool
+    {
+        return true;
+    }
+
     /** Attributes never written to the audit log */
     protected function hiddenFromAudit(): array
     {
@@ -83,6 +88,7 @@ abstract class AdminResourceController extends Controller
             'columns'  => $this->columns(),
             'fields'   => $this->fields(),
             'rows'     => $rows,
+            'canCreate'=> $this->canCreate(),
         ]);
     }
 

@@ -128,6 +128,26 @@
               </label>
             </div>
           </div>
+
+          <div class="form-group">
+            <label class="form-label">Tags <span class="form-hint">(optional, press Enter or comma to add)</span></label>
+            <div class="tag-input">
+              <span v-for="(tag, i) in form.tags" :key="tag" class="tag-chip">
+                {{ tag }}
+                <button type="button" class="tag-remove" @click="form.tags.splice(i, 1)" :aria-label="`Remove ${tag}`">×</button>
+              </span>
+              <input
+                v-model="tagDraft"
+                type="text"
+                class="tag-input-field"
+                maxlength="50"
+                placeholder="e.g. pci, sox, q3-audit"
+                @keydown="onTagKey"
+                @blur="addTag"
+              />
+            </div>
+            <div v-if="errors.tags" class="field-error">{{ errors.tags }}</div>
+          </div>
         </div>
 
         <!-- ---------------------------------------------------------------- -->
@@ -199,6 +219,10 @@
             <div class="review-field">
               <span class="review-label">Environment</span>
               <span class="review-value">{{ envOptions[form.environment] }}</span>
+            </div>
+            <div class="review-field" v-if="form.tags.length">
+              <span class="review-label">Tags</span>
+              <span class="review-value">{{ form.tags.join(', ') }}</span>
             </div>
             <div class="review-field">
               <span class="review-label">Duration</span>
@@ -280,8 +304,20 @@ const form = useForm({
   date_end:                props.exception?.date_end ?? '',
   environment:             props.exception?.environment ?? 'prod',
   business_unit_id:        props.exception?.business_unit_id ?? '',
+  tags:                    [...(props.exception?.tags ?? [])],
   compensating_controls:   [],
 })
+
+const tagDraft = ref('')
+const onTagKey = (e) => {
+  if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addTag() }
+  else if (e.key === 'Backspace' && !tagDraft.value && form.tags.length) form.tags.pop()
+}
+const addTag = () => {
+  const tag = tagDraft.value.trim().toLowerCase().replace(/,/g, '')
+  if (tag && !form.tags.includes(tag) && form.tags.length < 10) form.tags.push(tag)
+  tagDraft.value = ''
+}
 
 const errors = computed(() => form.errors)
 

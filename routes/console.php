@@ -10,3 +10,6 @@ Artisan::command('inspire', function () {
 
 // Schedule AEC Watchdog
 Schedule::command('aec:watchdog')->hourly();
+
+// GDPR: anonymize data past the retention period
+Schedule::command('aec:retention')->dailyAt('03:00');

@@ -7,6 +7,12 @@ use App\Models\User;
 
 class ExceptionRequestPolicy
 {
+    /** Auditors stay independent (read-only); platform admins do not act inside organizations */
+    public function create(User $user): bool
+    {
+        return ! $user->hasRole('auditor', 'platform_admin');
+    }
+
     public function view(User $user, ExceptionRequest $exception): bool
     {
         // Must be same tenant
@@ -150,5 +156,29 @@ class ExceptionRequestPolicy
         if ($exception->requester_id === $user->id) return false;
 
         return $user->hasRole('manager', 'security_reviewer', 'tenant_admin');
+    }
+
+    public function manageWatchers(User $user, ExceptionRequest $exception): bool
+    {
+        if ($user->tenant_id !== $exception->tenant_id) return false;
+        if ($exception->isTerminal()) return false;
+
+        return $exception->requester_id === $user->id || $user->hasRole('security_reviewer', 'tenant_admin');
+    }
+
+    public function archive(User $user, ExceptionRequest $exception): bool
+    {
+        if ($user->tenant_id !== $exception->tenant_id) return false;
+
+        return $exception->canBeArchived() && $user->hasRole('security_reviewer', 'tenant_admin');
+    }
+
+    public function periodicReview(User $user, ExceptionRequest $exception): bool
+    {
+        if ($user->tenant_id !== $exception->tenant_id) return false;
+        if ($exception->requester_id === $user->id) return false;
+        if (! in_array($exception->state, [ExceptionRequest::STATE_APPROVED, ExceptionRequest::STATE_EXPIRING_SOON], true)) return false;
+
+        return $user->hasRole('security_reviewer', 'tenant_admin');
     }
 }

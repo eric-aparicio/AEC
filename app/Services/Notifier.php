@@ -56,12 +56,12 @@ class Notifier
         if ($comment) {
             $lines[] = "Comment: {$comment}";
         }
-        $this->send($exception, $this->users([$exception->requester_id]), "request_{$outcome}", "Request {$outcome}", $lines);
+        $this->send($exception, $this->requesterAndWatchers($exception), "request_{$outcome}", "Request {$outcome}", $lines);
     }
 
     public function revoked(ExceptionRequest $exception, string $reason): void
     {
-        $this->send($exception, $this->users([$exception->requester_id]), 'revoked', 'Exception revoked', [
+        $this->send($exception, $this->requesterAndWatchers($exception), 'revoked', 'Exception revoked', [
             'Your access exception has been revoked and must no longer be used.',
             "Reason: {$reason}",
         ]);
@@ -79,6 +79,13 @@ class Notifier
     {
         $this->send($exception, $this->reviewers($exception), 'break_glass_overdue', 'OVERDUE: break-glass review', [
             'The mandatory 24h post-hoc review of this break-glass activation is overdue.',
+        ], 'Review now');
+    }
+
+    public function periodicReviewDue(ExceptionRequest $exception): void
+    {
+        $this->send($exception, $this->reviewers($exception), 'periodic_review_due', 'Periodic review due', [
+            'This active exception is due for its periodic review: confirm it is still needed or revoke it.',
         ], 'Review now');
     }
 
@@ -101,12 +108,12 @@ class Notifier
         if ($comment) {
             $lines[] = "Comment: {$comment}";
         }
-        $this->send($exception, $this->users([$exception->requester_id]), $approved ? 'extension_approved' : 'extension_rejected', 'Extension ' . ($approved ? 'approved' : 'rejected'), $lines);
+        $this->send($exception, $this->requesterAndWatchers($exception), $approved ? 'extension_approved' : 'extension_rejected', 'Extension ' . ($approved ? 'approved' : 'rejected'), $lines);
     }
 
     public function expiringSoon(ExceptionRequest $exception): void
     {
-        $this->send($exception, $this->users([$exception->requester_id]), 'expiring', 'Exception expiring soon', [
+        $this->send($exception, $this->requesterAndWatchers($exception), 'expiring', 'Exception expiring soon', [
             'Your access exception expires on ' . $exception->date_end->toDateString() . '.',
             'Request an extension if you still need it; otherwise the access will be removed.',
         ]);
@@ -118,7 +125,7 @@ class Notifier
         if ($exception->state === ExceptionRequest::STATE_PENDING_CLOSURE) {
             $lines[] = 'Because of its risk level, you must close it with evidence that the access was removed.';
         }
-        $this->send($exception, $this->users([$exception->requester_id]), 'expired', 'Exception expired', $lines);
+        $this->send($exception, $this->requesterAndWatchers($exception), 'expired', 'Exception expired', $lines);
     }
 
     // -----------------------------------------------------------------------
@@ -163,6 +170,11 @@ class Notifier
     {
         return $this->usersWithRole($exception->tenant_id, [User::ROLE_SECURITY_REVIEWER, User::ROLE_TENANT_ADMIN])
             ->reject(fn (User $u) => $u->id === $exception->requester_id);
+    }
+
+    protected function requesterAndWatchers(ExceptionRequest $exception): Collection
+    {
+        return $this->users(array_merge([$exception->requester_id], $exception->watchers ?? []));
     }
 
     protected function users(array $ids): Collection

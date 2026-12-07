@@ -460,7 +460,7 @@ class ExceptionWorkflowTest extends TestCase
             $this->actingAs($user);
             $this->get(route('dashboard'))->assertOk();
             $this->get(route('exceptions.index'))->assertOk();
-            $this->get(route('exceptions.create'))->assertOk();
+            $this->get(route('exceptions.create'))->assertStatus($user->isAuditor() ? 403 : 200);
             $this->get(route('exceptions.show', $exception))
                  ->assertOk()
                  ->assertInertia(fn (Assert $page) => $page->component('Exceptions/Show')->has('can'));
@@ -472,6 +472,9 @@ class ExceptionWorkflowTest extends TestCase
              ->assertInertia(fn (Assert $page) => $page->where('chain.intact', true));
         $this->actingAs($this->auditor)->get(route('audit.export'))->assertOk();
         $this->actingAs($this->requester)->get(route('audit.index'))->assertForbidden();
+
+        // Auditors are read-only
+        $this->actingAs($this->auditor)->post(route('exceptions.store'), $this->payload())->assertForbidden();
     }
 
     // -----------------------------------------------------------------------

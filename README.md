@@ -27,7 +27,7 @@ AEC is built as a **Majestic Monolith** using the following stack:
 - **Request Wizard:** 4-step wizard calculating real-time risk scores (0-100 matrix) based on privilege type, environment (Prod, Dev, etc.), data sensitivity, duration, and vendor involvement.
 - **Break-Glass Activation:** Emergency access protocol granting immediate auto-approval with enforced, mandated 24-hour post-hoc security review.
 - **Compensating Controls Tracker:** For High/Critical risk requests, forces the requester to propose security controls (e.g., monitoring, IP restriction) that must be verified before approval.
-- **Role-Based Dashboards:** Distinct tailored UI experiences depending on the user's role (`tenant_admin`, `auditor`, `manager`, `requester`, `security_reviewer`, `asset_owner`).
+- **Role-Based Dashboards:** each role gets its own focus panel — requesters see their requests by state and what to do next; security/asset owners a work queue (break-glass reviews, periodic re-certifications, controls to verify); admins also plan usage; auditors 30-day compliance figures and the live audit-chain check; platform admins the organizations overview.
 - **Watchdog Scheduler:** Background process to monitor expiration SLAs, automatically escalate stalled reviews, and revoke expired exception privileges.
 - **Extensions:** Active exceptions can request a new end date; a manager or security reviewer decides (security re-approval once the tenant's extension limit is exceeded).
 - **Self-service sign-up:** Registering creates a new organization with the user as Tenant Admin and the default approval rules.
@@ -36,6 +36,13 @@ AEC is built as a **Majestic Monolith** using the following stack:
 - **E-mail notifications:** approvers of the current step, delegated/escalated approvers, security on break-glass, and the requester on approval, rejection, revocation, extensions and expiry. Every attempt is logged in `notification_logs`.
 - **Break-glass 24h SLA:** an unreviewed activation is flagged in the audit trail and alerted to security and admins after 24h.
 - **Evidence attachments:** upload files (PDF, images, Office, CSV/TXT, ZIP up to 10 MB), optionally private or linked to a control; SHA-256 recorded in the audit log.
+- **Watchers and tags:** the requester (or security/admin) can add colleagues as watchers, who can view the exception and receive its notifications; requests can be tagged (e.g. `pci`, `sox`) and the list filtered by tag.
+- **Periodic re-certification:** active exceptions must be re-confirmed by security every *N* days (organization setting, 0 = off); the watchdog flags and notifies overdue ones.
+- **Archiving:** closed exceptions can be archived by security and are hidden from the default list.
+- **Organization settings:** name, time zone, extensions allowed, periodic review interval and data retention.
+- **Account lifecycle:** deactivated users and suspended organizations cannot sign in and their open sessions are ended; last sign-in is recorded and shown in the users list; users can carry an external (HR/IdP) ID.
+- **Data retention (GDPR):** `php artisan aec:retention` (daily) anonymizes the free text and deletes the attachments of finished exceptions older than the retention period, and pseudonymizes users deleted more than 30 days ago. The audit log is kept intact. Use `--dry-run` to preview.
+- **Platform administration:** `php artisan aec:platform-admin you@example.com` creates (or promotes) a platform administrator, who manages every organization's plan, limits and suspension at `/platform/tenants`.
 - **Drafts and risk override:** drafts can be saved, edited and deleted; security can adjust a risk score with a justification, which re-evaluates the approval flow without losing decision history.
 
 ---
@@ -79,7 +86,7 @@ AEC is built as a **Majestic Monolith** using the following stack:
    ```
 
 ### Production notes
-- **Scheduler:** the watchdog runs hourly through Laravel's scheduler. Add this cron entry on the server:
+- **Scheduler:** the watchdog runs hourly and the retention job daily at 03:00 through Laravel's scheduler. Add this cron entry on the server:
   ```
   * * * * * cd /path/to/aec && php artisan schedule:run >> /dev/null 2>&1
   ```
@@ -90,7 +97,7 @@ AEC is built as a **Majestic Monolith** using the following stack:
    ```bash
    php artisan test
    ```
-   Feature tests cover the full lifecycle (approval order, rejection, self-approval, compensating controls, break-glass, revoke, extensions, closure, watchdog, tenant isolation and audit-log integrity). They use in-memory SQLite and do not need a Vite build.
+   Feature tests cover the full lifecycle (approval order, rejection, self-approval, compensating controls, break-glass, revoke, extensions, closure, watchdog, tenant isolation and audit-log integrity) plus administration, watchers, tags, archiving, periodic review, data retention, platform administration and the role dashboards. They use in-memory SQLite and do not need a Vite build.
 
 > Requires PHP 8.3 – 8.5 (the locked dependencies do not install on PHP 8.6 yet).
 
@@ -109,6 +116,8 @@ The database seeder provisions a demo tenant (**Acme Corp Demo**) with a populat
 | **Auditor** | `auditor@acme.local` | `password` |
 | **Requester** | `requester@acme.local` | `password` |
 | **Asset Owner** | `assetowner@acme.local` | `password` |
+
+A platform administrator is not seeded; create one with `php artisan aec:platform-admin platform@aec.local --password=password`.
 
 *Tip: Log in as a `requester` to initiate a request, and then as `manager` or `security` to approve it in the Approvals Inbox.*
 

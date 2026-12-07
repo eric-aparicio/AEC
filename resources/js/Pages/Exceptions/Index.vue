@@ -3,7 +3,7 @@
     <template #header>
       <h1 class="page-title">Exceptions</h1>
       <div class="topbar-actions">
-        <Link :href="route('exceptions.create')" class="btn btn-primary">+ New Exception</Link>
+        <Link v-if="$page.props.auth.canCreateExceptions" :href="route('exceptions.create')" class="btn btn-primary">+ New Exception</Link>
       </div>
     </template>
 
@@ -38,6 +38,14 @@
         <option value="qa">QA</option>
         <option value="dev">Development</option>
       </select>
+      <input
+        v-model="filters.tag"
+        type="text"
+        class="filter-select filter-tag"
+        placeholder="Tag…"
+        @keydown.enter="applyFilters"
+        @change="applyFilters"
+      />
       <button class="btn btn-ghost" @click="clearFilters">Clear</button>
     </div>
 
@@ -75,6 +83,7 @@
             <td>
               <span class="row-title">{{ exc.title }}</span>
               <span v-if="exc.is_break_glass" class="badge-glass">⚡ BREAK-GLASS</span>
+              <span v-for="tag in (exc.tags ?? []).slice(0, 3)" :key="tag" class="tag-chip-sm" @click.stop="filterByTag(tag)">#{{ tag }}</span>
             </td>
             <td><TypeBadge :type="exc.type" /></td>
             <td><StateBadge :state="exc.state" /></td>
@@ -123,14 +132,15 @@ const props = defineProps({
   filters:    { type: Object, default: () => ({}) },
 })
 
-const filters = ref({ ...props.filters })
+const emptyFilters = () => ({ search: '', state: '', type: '', criticality: '', environment: '', tag: '' })
+const filters = ref({ ...emptyFilters(), ...props.filters })
 
 const stateOptions = {
   draft: 'Draft', submitted: 'Submitted', under_review: 'Under Review',
   awaiting_approval: 'Awaiting Approval', approved: 'Approved',
   expiring_soon: 'Expiring Soon', expired: 'Expired',
   pending_closure: 'Pending Closure', closed: 'Closed',
-  rejected: 'Rejected', revoked: 'Revoked',
+  rejected: 'Rejected', revoked: 'Revoked', archived: 'Archived',
 }
 
 const typeOptions = {
@@ -143,6 +153,8 @@ const typeOptions = {
   legacy_system:    'Legacy System',
 }
 
+const filterByTag = (tag) => { filters.value.tag = tag; applyFilters() }
+
 const hasFilters = computed(() =>
   Object.values(filters.value).some(v => v && v !== '')
 )
@@ -152,7 +164,7 @@ const applyFilters = () => {
 }
 
 const clearFilters = () => {
-  filters.value = {}
+  filters.value = emptyFilters()
   applyFilters()
 }
 

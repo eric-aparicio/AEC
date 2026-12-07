@@ -19,5 +19,6 @@ const tabs = [
   { label: 'Vendors',        route: 'admin.vendors.index',        prefix: '/admin/vendors' },
   { label: 'Business Units', route: 'admin.business-units.index', prefix: '/admin/business-units' },
   { label: 'Approval Rules', route: 'admin.rules.index',          prefix: '/admin/rules' },
+  { label: 'Organization',   route: 'admin.organization.edit',    prefix: '/admin/organization' },
 ]
 </script>

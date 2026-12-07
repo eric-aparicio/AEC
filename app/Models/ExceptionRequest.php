@@ -57,7 +57,7 @@ class ExceptionRequest extends Model
         self::STATE_EXTENSION_REJECTED  => [self::STATE_EXPIRED],
         self::STATE_EXPIRED             => [self::STATE_PENDING_CLOSURE],
         self::STATE_PENDING_CLOSURE     => [self::STATE_CLOSED],
-        self::STATE_CLOSED              => [], // Terminal - no transitions allowed
+        self::STATE_CLOSED              => [self::STATE_ARCHIVED],
         self::STATE_REJECTED            => [self::STATE_ARCHIVED],
         self::STATE_REVOKED             => [self::STATE_ARCHIVED],
         self::STATE_ARCHIVED            => [],
@@ -76,6 +76,7 @@ class ExceptionRequest extends Model
         'closed_by', 'revoked_by', 'revoked_reason', 'closure_evidence',
         'is_break_glass', 'break_glass_reviewed_at', 'break_glass_reviewer_id', 'break_glass_incident_flag',
         'tags', 'business_unit_id', 'vendor_id', 'watchers', 'origin', 'anonymized_at',
+        'last_periodic_review_at', 'last_periodic_reviewer_id',
     ];
 
     protected $casts = [
@@ -88,6 +89,7 @@ class ExceptionRequest extends Model
         'revoked_at'                    => 'datetime',
         'break_glass_reviewed_at'       => 'datetime',
         'anonymized_at'                 => 'datetime',
+        'last_periodic_review_at'       => 'datetime',
         'tags'                          => 'array',
         'watchers'                      => 'array',
         'is_break_glass'                => 'boolean',
@@ -108,6 +110,11 @@ class ExceptionRequest extends Model
     public function requester()
     {
         return $this->belongsTo(User::class, 'requester_id');
+    }
+
+    public function lastPeriodicReviewer()
+    {
+        return $this->belongsTo(User::class, 'last_periodic_reviewer_id');
     }
 
     public function asset()
@@ -187,6 +194,24 @@ class ExceptionRequest extends Model
             self::STATE_REVOKED,
             self::STATE_ARCHIVED,
         ], true);
+    }
+
+    public function canBeArchived(): bool
+    {
+        return $this->canTransitionTo(self::STATE_ARCHIVED);
+    }
+
+    /**
+     * Active exceptions must be re-confirmed every periodic_review_days.
+     */
+    public function isPeriodicReviewDue(?int $periodDays): bool
+    {
+        if (! $periodDays || ! in_array($this->state, [self::STATE_APPROVED, self::STATE_EXPIRING_SOON], true)) {
+            return false;
+        }
+        $since = $this->last_periodic_review_at ?? $this->approved_at;
+
+        return $since !== null && $since->lte(now()->subDays($periodDays));
     }
 
     public function canBeRevoked(): bool

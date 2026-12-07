@@ -139,7 +139,8 @@ const props = defineProps({
   filters:    { type: Object, default: () => ({}) },
 })
 
-const filters = ref({ ...props.filters })
+const emptyFilters = () => ({ entity_type: '', action: '', from: '', to: '' })
+const filters = ref({ ...emptyFilters(), ...props.filters })
 
 const exportUrl = computed(() => {
   const params = new URLSearchParams(filters.value).toString()
@@ -151,7 +152,7 @@ const applyFilters = () => {
 }
 
 const clearFilters = () => {
-  filters.value = {}
+  filters.value = emptyFilters()
   applyFilters()
 }
 

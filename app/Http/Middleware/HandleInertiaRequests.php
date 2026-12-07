@@ -33,6 +33,7 @@ class HandleInertiaRequests extends Middleware
             ...parent::share($request),
             'auth' => [
                 'user' => $request->user()?->only('id', 'name', 'email', 'role', 'tenant_id'),
+                'canCreateExceptions' => (bool) $request->user()?->can('create', \App\Models\ExceptionRequest::class),
             ],
             'flash' => fn () => [
                 'success' => $request->session()->get('success'),

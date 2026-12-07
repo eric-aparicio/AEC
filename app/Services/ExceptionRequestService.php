@@ -775,6 +775,86 @@ class ExceptionRequestService
     }
 
     // -----------------------------------------------------------------------
+    // Watchers, archive, periodic review
+    // -----------------------------------------------------------------------
+
+    /**
+     * Watchers can view the exception and receive the requester's e-mails.
+     */
+    public function updateWatchers(ExceptionRequest $exception, User $actor, array $userIds): ExceptionRequest
+    {
+        $userIds = array_values(array_unique(array_diff($userIds, [$exception->requester_id])));
+        $old     = $exception->watchers ?? [];
+
+        $exception->update(['watchers' => $userIds]);
+
+        AuditLog::record(
+            tenantId:   $actor->tenant_id,
+            entityType: 'exception_request',
+            entityId:   $exception->id,
+            action:     'watchers_updated',
+            actorId:    $actor->id,
+            oldValue:   ['watchers' => $old],
+            newValue:   ['watchers' => $userIds],
+        );
+
+        return $exception->refresh();
+    }
+
+    public function archive(ExceptionRequest $exception, User $actor): ExceptionRequest
+    {
+        $this->assertTransition($exception, ExceptionRequest::STATE_ARCHIVED);
+
+        return DB::transaction(function () use ($exception, $actor) {
+            $oldState = $exception->state;
+            $exception->update(['state' => ExceptionRequest::STATE_ARCHIVED, 'previous_state' => $oldState]);
+
+            AuditLog::record(
+                tenantId:   $actor->tenant_id,
+                entityType: 'exception_request',
+                entityId:   $exception->id,
+                action:     'archived',
+                actorId:    $actor->id,
+                oldValue:   ['state' => $oldState],
+                newValue:   ['state' => ExceptionRequest::STATE_ARCHIVED],
+            );
+
+            return $exception->refresh();
+        });
+    }
+
+    /**
+     * Security confirms that an active exception is still needed.
+     */
+    public function confirmPeriodicReview(ExceptionRequest $exception, User $actor, string $notes): ExceptionRequest
+    {
+        if (! in_array($exception->state, [ExceptionRequest::STATE_APPROVED, ExceptionRequest::STATE_EXPIRING_SOON], true)) {
+            throw new WorkflowException('Only active exceptions can be reviewed.');
+        }
+        if ($actor->id === $exception->requester_id) {
+            throw new WorkflowException('The requester cannot review their own exception.');
+        }
+
+        return DB::transaction(function () use ($exception, $actor, $notes) {
+            $exception->update([
+                'last_periodic_review_at'   => now(),
+                'last_periodic_reviewer_id' => $actor->id,
+            ]);
+
+            AuditLog::record(
+                tenantId:   $actor->tenant_id,
+                entityType: 'exception_request',
+                entityId:   $exception->id,
+                action:     'periodic_review',
+                actorId:    $actor->id,
+                newValue:   ['outcome' => 'still_needed', 'reason' => $notes],
+            );
+
+            return $exception->refresh();
+        });
+    }
+
+    // -----------------------------------------------------------------------
     // Guards / helpers
     // -----------------------------------------------------------------------
 

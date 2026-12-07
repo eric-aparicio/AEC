@@ -37,6 +37,7 @@ class UserController extends AdminResourceController
             ['key' => 'role',       'label' => 'Role', 'type' => 'badge'],
             ['key' => 'department', 'label' => 'Department'],
             ['key' => 'manager',    'label' => 'Manager'],
+            ['key' => 'last_login', 'label' => 'Last sign-in'],
             ['key' => 'is_active',  'label' => 'Active', 'type' => 'bool'],
         ];
     }
@@ -50,6 +51,8 @@ class UserController extends AdminResourceController
             ['key' => 'department', 'label' => 'Department', 'type' => 'text'],
             ['key' => 'manager_id', 'label' => 'Manager',    'type' => 'select', 'options' => $this->userOptions([User::ROLE_MANAGER, User::ROLE_TENANT_ADMIN]),
                 'help' => 'Used as first approver when no rule matches.'],
+            ['key' => 'external_id', 'label' => 'External ID (SSO / LDAP)', 'type' => 'text',
+                'help' => 'Identifier in your directory, used to match accounts in integrations.'],
             ['key' => 'password',   'label' => 'Password',   'type' => 'password',
                 'help' => 'Required for new users (min. 8 characters). Leave empty to keep the current one.'],
             ['key' => 'is_active',  'label' => 'Active (can sign in)', 'type' => 'checkbox'],
@@ -66,6 +69,7 @@ class UserController extends AdminResourceController
             'email'      => ['required', 'string', 'lowercase', 'email', 'max:255', Rule::unique('users', 'email')->ignore($model?->getKey())],
             'role'       => ['required', Rule::in(self::ROLES)],
             'department' => 'nullable|string|max:255',
+            'external_id'=> ['nullable', 'string', 'max:255', Rule::unique('users', 'external_id')->where('tenant_id', $tenantId)->ignore($model?->getKey())],
             'manager_id' => ['nullable', 'uuid', Rule::exists('users', 'id')->where('tenant_id', $tenantId)->whereNull('deleted_at')],
             'password'   => [$model ? 'nullable' : 'required', Password::min(8)],
             'is_active'  => 'boolean',
@@ -122,6 +126,7 @@ class UserController extends AdminResourceController
             'role'       => str_replace('_', ' ', $model->role),
             'department' => $model->department,
             'manager'    => $model->manager?->name,
+            'last_login' => $model->last_login_at?->diffForHumans() ?? 'never',
             'is_active'  => (bool) $model->is_active,
         ];
     }
@@ -134,6 +139,7 @@ class UserController extends AdminResourceController
             'role'       => $model->role,
             'department' => $model->department,
             'manager_id' => $model->manager_id,
+            'external_id'=> $model->external_id,
             'password'   => '',
             'is_active'  => (bool) $model->is_active,
         ];

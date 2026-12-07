@@ -1,13 +1,13 @@
 <template>
   <AuthenticatedLayout>
     <template #header>
-      <h1 class="page-title">Administration · {{ title }}</h1>
+      <h1 class="page-title">{{ resource.startsWith('platform.') ? 'Platform' : 'Administration' }} · {{ title }}</h1>
       <div class="topbar-actions">
-        <button class="btn btn-primary" @click="openCreate">+ New {{ singular }}</button>
+        <button v-if="canCreate" class="btn btn-primary" @click="openCreate">+ New {{ singular }}</button>
       </div>
     </template>
 
-    <AdminTabs />
+    <AdminTabs v-if="resource.startsWith('admin.')" />
 
     <div class="results-summary">{{ rows.length }} {{ title.toLowerCase() }}</div>
 
@@ -93,6 +93,7 @@ const props = defineProps({
   columns:  { type: Array, required: true },
   fields:   { type: Array, required: true },
   rows:     { type: Array, default: () => [] },
+  canCreate:{ type: Boolean, default: true },
 })
 
 const blank = () => Object.fromEntries(props.fields.map(f => [f.key, f.type === 'checkbox' ? true : (f.type === 'select' ? null : '')]))

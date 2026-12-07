@@ -31,5 +31,14 @@ class AppServiceProvider extends ServiceProvider
 
         // Tenant administration screens (users, assets, vendors, rules)
         Gate::define('administer', fn (\App\Models\User $user) => $user->isTenantAdmin());
+        Gate::define('platform', fn (\App\Models\User $user) => $user->isPlatformAdmin());
+
+        // Track last sign-in (shown in user administration)
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Auth\Events\Login::class, function ($event) {
+            $event->user->forceFill([
+                'last_login_at' => now(),
+                'last_login_ip' => request()->ip(),
+            ])->saveQuietly();
+        });
     }
 }

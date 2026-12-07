@@ -28,6 +28,7 @@ class WatchdogProcessExceptions extends Command
         $this->processStepTimeouts($engine);
         $this->processExpirations();
         $this->processBreakGlassReviews();
+        $this->processPeriodicReviews();
 
         $this->info('Watchdog execution completed.');
 
@@ -279,5 +280,52 @@ class WatchdogProcessExceptions extends Command
         }
 
         $this->info("Flagged {$overdue->count()} overdue break-glass reviews.");
+    }
+
+    /**
+     * Active exceptions must be re-confirmed by security every
+     * tenant.periodic_review_days. Flag (audit + e-mail) once per cycle.
+     */
+    protected function processPeriodicReviews(): void
+    {
+        $count = 0;
+
+        $active = ExceptionRequest::withoutGlobalScopes()
+            ->whereNull('exception_requests.deleted_at')
+            ->whereIn('state', [ExceptionRequest::STATE_APPROVED, ExceptionRequest::STATE_EXPIRING_SOON])
+            ->with('tenant')
+            ->get();
+
+        foreach ($active as $exception) {
+            if (! $exception->isPeriodicReviewDue($exception->tenant?->periodic_review_days)) {
+                continue;
+            }
+
+            $cycleStart = $exception->last_periodic_review_at ?? $exception->approved_at;
+            $alreadyFlagged = AuditLog::withoutGlobalScopes()
+                ->where('entity_id', $exception->id)
+                ->where('action', 'periodic_review_due')
+                ->where('created_at', '>=', $cycleStart)
+                ->exists();
+            if ($alreadyFlagged) {
+                continue;
+            }
+
+            DB::transaction(function () use ($exception) {
+                AuditLog::record(
+                    tenantId:   $exception->tenant_id,
+                    entityType: 'exception_request',
+                    entityId:   $exception->id,
+                    action:     'periodic_review_due',
+                    actorId:    null, // system
+                    newValue:   ['period_days' => $exception->tenant->periodic_review_days, 'reason' => 'Periodic review due'],
+                );
+
+                $this->notifier->periodicReviewDue($exception);
+            });
+            $count++;
+        }
+
+        $this->info("Flagged {$count} periodic reviews as due.");
     }
 }
