@@ -724,5 +724,15 @@
     "unknown user": "usuario desconocido",
     "with vendor": "con proveedor",
     "×:count (quorum)": "×:count (quórum)",
-    "— None —": "— Ninguno —"
+    "— None —": "— Ninguno —",
+    "Break Glass Activated": "Acceso de emergencia activado",
+    "Break Glass Review Overdue": "Revisión de emergencia vencida",
+    "Break Glass Reviewed": "Acceso de emergencia revisado",
+    "Recovery Codes Regenerated": "Códigos de recuperación regenerados",
+    "Sso Provisioned": "Cuenta creada por SSO",
+    "Two Factor Disabled": "Verificación en dos pasos desactivada",
+    "Two Factor Enabled": "Verificación en dos pasos activada",
+    "Approval Rule": "Regla de aprobación",
+    "Exception Request": "Excepción",
+    "Tenant": "Organización"
 }

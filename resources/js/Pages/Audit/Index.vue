@@ -68,7 +68,7 @@
                 {{ formatAction(log.action) }}
               </span>
             </td>
-            <td class="text-xs text-muted uppercase">{{ log.entity_type }}</td>
+            <td class="text-xs text-muted uppercase">{{ formatAction(log.entity_type) }}</td>
             <td class="mono text-xs text-muted">{{ log.entity_id?.slice(0, 8) }}…</td>
             <td class="text-xs text-muted mono">{{ log.actor_ip ?? '—' }}</td>
             <td class="text-xs">
@@ -175,7 +175,7 @@ const openDetail = (log) => {
   showDetail.value  = true
 }
 
-const formatAction = (action) => action.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
+const formatAction = (action) => t((action ?? '').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()))
 
 const actionBadgeClass = (action) => {
   if (['created', 'submitted'].includes(action)) return 'audit-badge-create'
