@@ -48,10 +48,11 @@ class ExceptionRequest extends Model
         self::STATE_DRAFT               => [self::STATE_SUBMITTED],
         self::STATE_SUBMITTED           => [self::STATE_UNDER_REVIEW, self::STATE_REJECTED],
         self::STATE_UNDER_REVIEW        => [self::STATE_AWAITING_APPROVAL, self::STATE_REJECTED],
-        self::STATE_AWAITING_APPROVAL   => [self::STATE_APPROVED, self::STATE_REJECTED],
-        self::STATE_APPROVED            => [self::STATE_EXPIRING_SOON, self::STATE_EXTENSION_REQUESTED, self::STATE_EXPIRED, self::STATE_REVOKED],
-        self::STATE_EXPIRING_SOON       => [self::STATE_EXTENSION_REQUESTED, self::STATE_EXPIRED, self::STATE_REVOKED],
-        self::STATE_EXTENSION_REQUESTED => [self::STATE_EXTENSION_APPROVED, self::STATE_EXTENSION_REJECTED],
+        self::STATE_AWAITING_APPROVAL   => [self::STATE_APPROVED, self::STATE_REJECTED, self::STATE_REVOKED],
+        self::STATE_APPROVED            => [self::STATE_EXPIRING_SOON, self::STATE_EXTENSION_REQUESTED, self::STATE_EXPIRED, self::STATE_PENDING_CLOSURE, self::STATE_CLOSED, self::STATE_REVOKED],
+        self::STATE_EXPIRING_SOON       => [self::STATE_EXTENSION_REQUESTED, self::STATE_EXPIRED, self::STATE_PENDING_CLOSURE, self::STATE_CLOSED, self::STATE_REVOKED],
+        // An extension decision returns the exception to an active state
+        self::STATE_EXTENSION_REQUESTED => [self::STATE_APPROVED, self::STATE_EXPIRING_SOON, self::STATE_EXTENSION_APPROVED, self::STATE_EXTENSION_REJECTED, self::STATE_EXPIRED, self::STATE_PENDING_CLOSURE, self::STATE_CLOSED, self::STATE_REVOKED],
         self::STATE_EXTENSION_APPROVED  => [self::STATE_APPROVED],
         self::STATE_EXTENSION_REJECTED  => [self::STATE_EXPIRED],
         self::STATE_EXPIRED             => [self::STATE_PENDING_CLOSURE],
@@ -188,9 +189,21 @@ class ExceptionRequest extends Model
         ], true);
     }
 
+    public function canBeRevoked(): bool
+    {
+        return $this->isActive() || $this->state === self::STATE_AWAITING_APPROVAL;
+    }
+
+    public function needsBreakGlassReview(): bool
+    {
+        return $this->is_break_glass
+            && $this->approved_at !== null
+            && $this->break_glass_reviewed_at === null;
+    }
+
     public function effectiveRiskScore(): int
     {
-        return $this->risk_score_manual_override ?? $this->risk_score;
+        return (int) ($this->risk_score_manual_override ?? $this->risk_score);
     }
 
     public function getRiskLevel(): string
@@ -216,7 +229,9 @@ class ExceptionRequest extends Model
     {
         $year    = now()->year;
         $prefix  = "AEC-{$year}-";
+        // human_readable_id is globally unique: include other tenants and soft-deleted rows
         $latest  = static::withoutGlobalScope(\App\Models\Scopes\TenantScope::class)
+                         ->withTrashed()
                          ->where('human_readable_id', 'like', $prefix . '%')
                          ->lockForUpdate()
                          ->max('human_readable_id');

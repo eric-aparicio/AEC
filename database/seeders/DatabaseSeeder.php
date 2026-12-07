@@ -2,7 +2,6 @@
 
 namespace Database\Seeders;
 
-use App\Models\ApprovalRule;
 use App\Models\Asset;
 use App\Models\BusinessUnit;
 use App\Models\ExceptionRequest;
@@ -136,63 +135,7 @@ class DatabaseSeeder extends Seeder
         ]);
 
         // ── Approval Rules ────────────────────────────────────────────────
-        // Rule 1: Low risk, non-prod → Manager only
-        ApprovalRule::create([
-            'tenant_id'   => $tenant->id,
-            'name'        => 'Low Risk Non-Production',
-            'priority'    => 10,
-            'is_active'   => true,
-            'conditions'  => ['risk_level' => 'low', 'environment' => ['dev', 'qa', 'pre']],
-            'steps_config'=> [
-                ['approver_type' => 'role', 'role' => 'manager', 'timeout_hours' => 24],
-            ],
-            'created_by'  => $admin->id,
-        ]);
-
-        // Rule 2: Medium risk → Manager + Security
-        ApprovalRule::create([
-            'tenant_id'   => $tenant->id,
-            'name'        => 'Medium Risk Standard',
-            'priority'    => 20,
-            'is_active'   => true,
-            'conditions'  => ['risk_level' => 'medium'],
-            'steps_config'=> [
-                ['approver_type' => 'role', 'role' => 'manager',           'timeout_hours' => 24],
-                ['approver_type' => 'role', 'role' => 'security_reviewer', 'timeout_hours' => 48],
-            ],
-            'created_by'  => $admin->id,
-        ]);
-
-        // Rule 3: High risk → Manager + Security + Asset Owner
-        ApprovalRule::create([
-            'tenant_id'   => $tenant->id,
-            'name'        => 'High Risk Multi-Step',
-            'priority'    => 30,
-            'is_active'   => true,
-            'conditions'  => ['risk_level' => 'high'],
-            'steps_config'=> [
-                ['approver_type' => 'role',          'role' => 'manager',           'timeout_hours' => 24],
-                ['approver_type' => 'dynamic_owner', 'timeout_hours' => 24],
-                ['approver_type' => 'role',          'role' => 'security_reviewer', 'timeout_hours' => 48],
-            ],
-            'created_by'  => $admin->id,
-        ]);
-
-        // Rule 4: Critical → same as High + Quorum in security step
-        ApprovalRule::create([
-            'tenant_id'   => $tenant->id,
-            'name'        => 'Critical Risk Full Board',
-            'priority'    => 40,
-            'is_active'   => true,
-            'conditions'  => ['risk_level' => 'critical'],
-            'steps_config'=> [
-                ['approver_type' => 'role',          'role' => 'manager',           'timeout_hours' => 12],
-                ['approver_type' => 'dynamic_owner', 'timeout_hours' => 12],
-                ['approver_type' => 'role',          'role' => 'security_reviewer', 'timeout_hours' => 24, 'is_quorum' => true, 'quorum_required_count' => 2],
-                ['approver_type' => 'role',          'role' => 'tenant_admin',      'timeout_hours' => 24],
-            ],
-            'created_by'  => $admin->id,
-        ]);
+        app(\App\Services\TenantProvisioner::class)->createDefaultApprovalRules($tenant, $admin);
 
         // ── Sample ExceptionRequest (active, approved) ─────────────────────
         app()->instance('current.tenant.id', $tenant->id);
@@ -206,7 +149,7 @@ class DatabaseSeeder extends Seeder
             'technical_justification'=> 'Need EXPLAIN ANALYZE rights and pg_stat_statements view access. No write access required.',
             'requester_id'           => $requester->id,
             'asset_target_id'        => $dbProd->id,
-            'risk_score'             => 65,
+            'risk_score'             => 60,
             'criticality'            => 'high',
             'environment'            => 'prod',
             'date_start'             => Carbon::today(),
@@ -260,7 +203,7 @@ class DatabaseSeeder extends Seeder
         ]);
 
         // Sample pending approval
-        ExceptionRequest::create([
+        $exc3 = ExceptionRequest::create([
             'tenant_id'              => $tenant->id,
             'human_readable_id'      => 'AEC-2024-00003',
             'type'                   => 'mfa_exception',
@@ -281,6 +224,27 @@ class DatabaseSeeder extends Seeder
             'submitted_at'           => Carbon::now()->subHours(3),
             'origin'                 => 'manual',
         ]);
+
+        $exc3->compensatingControls()->create([
+            'type'        => 'access_restriction',
+            'description' => 'Service account restricted to the CI runners IP range (10.20.0.0/24).',
+            'owner_id'    => $requester->id,
+            'status'      => 'planned',
+        ]);
+        $exc3->load('asset', 'requester');
+        app(\App\Services\ApprovalEngine::class)->generateSteps($exc3);
+
+        // Initial audit trail for the sample data (keeps the hash chain valid)
+        foreach ([$exc1, $exc3] as $exc) {
+            \App\Models\AuditLog::record(
+                tenantId:   $tenant->id,
+                entityType: 'exception_request',
+                entityId:   $exc->id,
+                action:     'created',
+                actorId:    $exc->requester_id,
+                newValue:   ['state' => $exc->state, 'source' => 'seed'],
+            );
+        }
 
         echo "\n✅ AEC Demo tenant seeded successfully.\n";
         echo "   Tenant: {$tenant->name}\n";

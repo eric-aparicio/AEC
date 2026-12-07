@@ -46,7 +46,10 @@ class AuditLog extends Model
             throw new \RuntimeException('AuditLog records are immutable and cannot be updated.');
         }
 
-        $this->created_at = now();
+        if (! $this->created_at) {
+            $this->created_at = now()->startOfSecond();
+        }
+
         return parent::save($options);
     }
 
@@ -119,7 +122,10 @@ class AuditLog extends Model
         ?string $actorIp    = null,
         ?string $userAgent  = null
     ): self {
-        $createdAt    = now()->toISOString();
+        // The DB column has second precision: hash exactly what is stored,
+        // otherwise verifyChain() can never reproduce the hash.
+        $now          = now()->startOfSecond();
+        $createdAt    = $now->toISOString();
         $previousHash = static::getLastHash($tenantId);
 
         $hash = static::computeHash(
@@ -143,6 +149,7 @@ class AuditLog extends Model
             'old_value'        => $oldValue,
             'new_value'        => $newValue,
             'hash'             => $hash,
+            'created_at'       => $now,
         ]);
 
         $log->save();

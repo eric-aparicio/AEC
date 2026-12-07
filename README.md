@@ -29,6 +29,8 @@ AEC is built as a **Majestic Monolith** using the following stack:
 - **Compensating Controls Tracker:** For High/Critical risk requests, forces the requester to propose security controls (e.g., monitoring, IP restriction) that must be verified before approval.
 - **Role-Based Dashboards:** Distinct tailored UI experiences depending on the user's role (`tenant_admin`, `auditor`, `manager`, `requester`, `security_reviewer`, `asset_owner`).
 - **Watchdog Scheduler:** Background process to monitor expiration SLAs, automatically escalate stalled reviews, and revoke expired exception privileges.
+- **Extensions:** Active exceptions can request a new end date; a manager or security reviewer decides (security re-approval once the tenant's extension limit is exceeded).
+- **Self-service sign-up:** Registering creates a new organization with the user as Tenant Admin and the default approval rules.
 
 ---
 
@@ -69,6 +71,14 @@ AEC is built as a **Majestic Monolith** using the following stack:
    ```bash
    php artisan aec:watchdog
    ```
+
+6. **Run the test suite:**
+   ```bash
+   php artisan test
+   ```
+   Feature tests cover the full lifecycle (approval order, rejection, self-approval, compensating controls, break-glass, revoke, extensions, closure, watchdog, tenant isolation and audit-log integrity). They use in-memory SQLite and do not need a Vite build.
+
+> Requires PHP 8.3 – 8.5 (the locked dependencies do not install on PHP 8.6 yet).
 
 ---
 

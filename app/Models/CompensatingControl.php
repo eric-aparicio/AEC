@@ -18,8 +18,27 @@ class CompensatingControl extends Model
         'verified_at' => 'datetime',
     ];
 
+    const STATUS_PLANNED  = 'planned';
+    const STATUS_ACTIVE   = 'active';
+    const STATUS_VERIFIED = 'verified';
+
+    const TYPES = [
+        'monitoring', 'network_segmentation', 'mfa_alternative',
+        'audit_logging', 'access_restriction', 'other',
+    ];
+
     public function exceptionRequest()
     {
         return $this->belongsTo(ExceptionRequest::class);
+    }
+
+    public function owner()
+    {
+        return $this->belongsTo(User::class, 'owner_id');
+    }
+
+    public function verifiedBy()
+    {
+        return $this->belongsTo(User::class, 'verified_by');
     }
 }

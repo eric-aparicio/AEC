@@ -34,4 +34,14 @@ class ExtensionRequest extends Model
     {
         return $this->belongsTo(User::class, 'requested_by');
     }
+
+    public function approvedBy()
+    {
+        return $this->belongsTo(User::class, 'approved_by');
+    }
+
+    public function rejectedBy()
+    {
+        return $this->belongsTo(User::class, 'rejected_by');
+    }
 }

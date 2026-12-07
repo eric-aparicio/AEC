@@ -141,6 +141,7 @@
             <div class="risk-preview-factors">
               <div class="risk-factor">Type: <strong>{{ typeRiskScore }}/25</strong></div>
               <div class="risk-factor">Environment: <strong>{{ envRiskScore }}/25</strong></div>
+              <div class="risk-factor">Data: <strong>{{ dataRiskScore }}/25</strong></div>
               <div class="risk-factor">Duration: <strong>{{ durationRiskScore }}/15</strong></div>
               <div class="risk-factor">Vendor: <strong>{{ form.vendor_id ? 10 : 0 }}/10</strong></div>
             </div>
@@ -209,6 +210,10 @@
             </div>
           </div>
 
+          <div v-if="Object.keys(form.errors).length" class="field-error mt-4">
+            <div v-for="(msg, key) in form.errors" :key="key">{{ msg }}</div>
+          </div>
+
           <div v-if="form.type === 'break_glass'" class="warning-banner mt-4">
             <strong>⚡ You are about to activate Break-Glass access.</strong>
             <p>This will be logged, flagged, and reviewed by Security within 24 hours. Misuse will result in retroactive revocation.</p>
@@ -250,7 +255,8 @@ const currentStep = ref(0)
 const stepLabels  = ['Type & Asset', 'Justification & Dates', 'Risk & Controls', 'Review']
 const stepError   = ref('')
 
-const today = new Date().toISOString().split('T')[0]
+// Local date (toISOString() is UTC and can be "yesterday" around midnight)
+const today = new Date().toLocaleDateString('en-CA')
 
 const form = useForm({
   type:                    '',
@@ -288,12 +294,21 @@ const durationRiskScore = computed(() => {
   const days = Math.ceil((new Date(form.date_end) - new Date(form.date_start)) / 86400000)
   return days > 90 ? 15 : days > 30 ? 10 : days > 7 ? 5 : 0
 })
-const estimatedScore = computed(() => typeRiskScore.value + envRiskScore.value + durationRiskScore.value + (form.vendor_id ? 10 : 0))
+// Mirrors RiskScoringService::scoreDataSensitivity (unknown asset = 10)
+const dataRiskScore = computed(() => {
+  const asset = props.assets.find(a => a.id === form.asset_target_id)
+  if (!asset) return 10
+  return { phi: 25, financial: 25, pii: 20, confidential: 15, internal: 10, public: 0 }[asset.data_classification] ?? 10
+})
+const estimatedScore = computed(() => form.type === 'break_glass'
+  ? 100
+  : typeRiskScore.value + envRiskScore.value + dataRiskScore.value + durationRiskScore.value + (form.vendor_id ? 10 : 0))
 const estimatedLevel  = computed(() => {
   const s = estimatedScore.value
   return s <= 25 ? 'low' : s <= 50 ? 'medium' : s <= 75 ? 'high' : 'critical'
 })
-const needsControls = computed(() => ['high', 'critical'].includes(estimatedLevel.value))
+// Break-glass is auto-approved and reviewed afterwards: no controls up front
+const needsControls = computed(() => form.type !== 'break_glass' && ['high', 'critical'].includes(estimatedLevel.value))
 
 const typeIcon = (type) => ({ access_elevation: '🔑', mfa_exception: '📵', vendor_access: '🏢', break_glass: '⚡', sod_exception: '⚖', shadow_it: '💡', legacy_system: '🖥' }[type] ?? '📋')
 
@@ -309,6 +324,17 @@ const validateStep = () => {
   if (currentStep.value === 0 && !form.type) {
     stepError.value = 'Please select an exception type.'
     return false
+  }
+  if (currentStep.value === 0 && form.type === 'vendor_access' && !form.vendor_id) {
+    stepError.value = 'Vendor access exceptions must specify the vendor.'
+    return false
+  }
+  if (currentStep.value === 2 && needsControls.value) {
+    const complete = form.compensating_controls.filter(c => c.type && c.description?.length >= 10)
+    if (complete.length === 0) {
+      stepError.value = 'Add at least one compensating control (type + description of 10+ characters).'
+      return false
+    }
   }
   if (currentStep.value === 1) {
     if (!form.title || form.title.length < 5) {
@@ -328,6 +354,15 @@ const validateStep = () => {
 }
 
 const handleSubmit = () => {
-  form.post(route('exceptions.store'))
+  form
+    .transform(data => ({
+      ...data,
+      submit: true,
+      // Only send fully filled controls, and only when they are relevant
+      compensating_controls: needsControls.value
+        ? data.compensating_controls.filter(c => c.type && c.description)
+        : [],
+    }))
+    .post(route('exceptions.store'))
 }
 </script>

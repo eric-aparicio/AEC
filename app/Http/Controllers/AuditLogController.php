@@ -50,16 +50,18 @@ class AuditLogController extends Controller
         // Cursor-based pagination (no OFFSET for large tables)
         $cursor = $request->get('cursor');
         if ($cursor) {
-            $query->where('id', '<', $cursor);
+            $query->where('id', '<', (int) $cursor);
         }
 
-        $logs    = $query->limit(50)->get();
-        $nextCursor = $logs->last()?->id;
+        $logs       = $query->limit(50)->get();
+        // Only offer a next page when this one is full
+        $nextCursor = $logs->count() === 50 ? $logs->last()->id : null;
 
         return Inertia::render('Audit/Index', [
             'logs'       => $logs,
             'nextCursor' => $nextCursor,
             'filters'    => $request->only(['entity_type', 'action', 'actor_id', 'from', 'to', 'entity_id']),
+            'chain'      => AuditLog::verifyChain($user->tenant_id),
         ]);
     }
 
@@ -69,7 +71,7 @@ class AuditLogController extends Controller
     public function export(Request $request)
     {
         $user = Auth::user();
-        abort_unless($user->hasRole('auditor', 'security_reviewer', 'tenant_admin'), 403);
+        abort_unless($user->hasRole('auditor', 'security_reviewer', 'tenant_admin', 'platform_admin'), 403);
 
         $query = AuditLog::with('actor')->orderBy('id', 'asc');
 
@@ -77,6 +79,9 @@ class AuditLogController extends Controller
         if ($request->filled('from')) $query->where('created_at', '>=', $request->from);
         if ($request->filled('to'))   $query->where('created_at', '<=', $request->to);
         if ($request->filled('entity_type')) $query->where('entity_type', $request->entity_type);
+        if ($request->filled('action'))      $query->where('action', 'like', '%' . $request->action . '%');
+        if ($request->filled('actor_id'))    $query->where('actor_id', $request->actor_id);
+        if ($request->filled('entity_id'))   $query->where('entity_id', $request->entity_id);
 
         $logs = $query->get();
 

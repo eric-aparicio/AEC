@@ -75,15 +75,21 @@
       </template>
       <form @submit.prevent="submitDecision">
         <div class="form-group">
-          <label class="form-label">Comment <span class="field-hint">(optional)</span></label>
+          <label class="form-label">
+            Comment
+            <span v-if="decideAction === 'reject'" class="required">*</span>
+            <span v-else class="field-hint">(optional)</span>
+          </label>
           <textarea
             v-model="decideForm.comment"
             rows="4"
+            :required="decideAction === 'reject'"
             class="form-textarea"
             :placeholder="decideAction === 'approve'
               ? 'Any notes for the requester...'
               : 'Explain why this exception cannot be approved (required for rejections)'"
           />
+          <div v-if="decideForm.errors.comment" class="field-error">{{ decideForm.errors.comment }}</div>
         </div>
         <div class="modal-actions">
           <button type="button" @click="showDecideModal = false" class="btn btn-ghost">Cancel</button>
@@ -111,6 +117,9 @@
             placeholder="Enter delegate's email address..."
           />
           <div class="field-hint mt-1">The user must be registered in your organization.</div>
+          <div v-if="delegateForm.errors.delegate_to || delegateForm.errors.delegate_to_email" class="field-error">
+            {{ delegateForm.errors.delegate_to || delegateForm.errors.delegate_to_email }}
+          </div>
         </div>
         <div class="form-group">
           <label class="form-label">Comment <span class="field-hint">(optional)</span></label>

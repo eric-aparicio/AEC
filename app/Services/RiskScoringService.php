@@ -23,9 +23,9 @@ class RiskScoringService
     public function calculate(ExceptionRequest $exception): RiskAssessment
     {
         $privScore  = $this->scorePrivilegeType($exception->type);
-        $envScore   = $this->scoreEnvironment($exception->environment);
+        $envScore   = $this->scoreEnvironment((string) $exception->environment);
         $dataScore  = $this->scoreDataSensitivity($exception->asset);
-        $durScore   = $this->scoreDuration($exception->duration_days);
+        $durScore   = $this->scoreDuration((int) $exception->duration_days);
         $vendorScore= $exception->vendor_id ? 10 : 0;
 
         $total      = $privScore + $envScore + $dataScore + $durScore + $vendorScore;

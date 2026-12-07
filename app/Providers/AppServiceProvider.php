@@ -23,26 +23,10 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         Vite::prefetch(concurrency: 3);
-        
+
         \Illuminate\Support\Facades\Schema::defaultStringLength(191);
 
         // Register policies
         Gate::policy(ExceptionRequest::class, ExceptionRequestPolicy::class);
-
-        // Share flash data with Inertia
-        \Inertia\Inertia::share([
-            'flash' => fn () => [
-                'success' => session('success'),
-                'error'   => session('error'),
-            ],
-            'auth' => fn () => [
-                'user' => auth()->user()?->only('id', 'name', 'email', 'role', 'tenant_id'),
-            ],
-            'approvalsCount' => fn () => auth()->check()
-                ? \App\Models\ApprovalStep::where('approver_id', auth()->id())
-                                          ->where('state', 'pending')
-                                          ->count()
-                : 0,
-        ]);
     }
 }

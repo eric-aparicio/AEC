@@ -32,8 +32,15 @@ class HandleInertiaRequests extends Middleware
         return [
             ...parent::share($request),
             'auth' => [
-                'user' => $request->user(),
+                'user' => $request->user()?->only('id', 'name', 'email', 'role', 'tenant_id'),
             ],
+            'flash' => fn () => [
+                'success' => $request->session()->get('success'),
+                'error'   => $request->session()->get('error'),
+            ],
+            'approvalsCount' => fn () => $request->user()
+                ? app(\App\Services\ApprovalEngine::class)->actionableStepsQuery($request->user())->count()
+                : 0,
         ];
     }
 }

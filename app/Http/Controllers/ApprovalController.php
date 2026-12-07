@@ -3,8 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\ApprovalStep;
-use App\Models\AuditLog;
-use App\Models\ExceptionRequest;
+use App\Models\User;
 use App\Services\ApprovalEngine;
 use App\Services\ExceptionRequestService;
 use Illuminate\Http\Request;
@@ -18,17 +17,17 @@ class ApprovalController extends Controller
     ) {}
 
     /**
-     * GET /approvals - Pending approvals for the current user
+     * GET /approvals - Steps the current user can decide right now
      */
     public function index()
     {
+        /** @var User $user */
         $user = Auth::user();
 
-        $pendingSteps = ApprovalStep::with(['exceptionRequest.requester', 'exceptionRequest.riskAssessment'])
-                                    ->where('approver_id', $user->id)
-                                    ->where('state', ApprovalStep::STATE_PENDING)
-                                    ->orderBy('created_at', 'asc')
-                                    ->get();
+        $pendingSteps = $this->engine->actionableStepsQuery($user)
+            ->with(['exceptionRequest.requester', 'exceptionRequest.riskAssessment'])
+            ->orderBy('created_at', 'asc')
+            ->get();
 
         return inertia('Approvals/Index', [
             'pendingSteps' => $pendingSteps,
@@ -43,43 +42,14 @@ class ApprovalController extends Controller
     {
         $data = $request->validate([
             'decision' => 'required|in:approve,reject',
-            'comment'  => 'nullable|string|max:2000',
+            'comment'  => 'nullable|string|max:2000|required_if:decision,reject',
         ]);
 
-        $user      = Auth::user();
-        $exception = $step->exceptionRequest;
+        /** @var User $user */
+        $user = Auth::user();
+        $this->authorizeStep($user, $step);
 
-        // Security: ensure the step belongs to a request in the user's tenant
-        abort_if($exception->tenant_id !== $user->tenant_id, 403);
-
-        // Security: ensure user is the designated approver for this step
-        if ($step->approver_id && $step->approver_id !== $user->id) {
-            abort(403, 'You are not the designated approver for this step.');
-        }
-
-        $nextState = $this->engine->processDecision($step, $data['decision'], $user, $data['comment']);
-
-        // Update exception state if it changed
-        if ($nextState !== $exception->state) {
-            $oldState = $exception->state;
-            $updates  = ['state' => $nextState, 'previous_state' => $oldState];
-
-            if ($nextState === ExceptionRequest::STATE_APPROVED) {
-                $updates['approved_at'] = now();
-            }
-
-            $exception->update($updates);
-
-            AuditLog::record(
-                tenantId:   $user->tenant_id,
-                entityType: 'exception_request',
-                entityId:   $exception->id,
-                action:     'approval_decision',
-                actorId:    $user->id,
-                oldValue:   ['state' => $oldState, 'step' => $step->step_order, 'decision' => 'pending'],
-                newValue:   ['state' => $nextState, 'step' => $step->step_order, 'decision' => $data['decision']],
-            );
-        }
+        $exception = $this->service->decide($step, $user, $data['decision'], $data['comment'] ?? null);
 
         return redirect()->route('exceptions.show', $exception->id)
                          ->with('success', 'Decision recorded successfully.');
@@ -87,47 +57,51 @@ class ApprovalController extends Controller
 
     /**
      * POST /approvals/{step}/delegate
+     * Body: { delegate_to: uuid } or { delegate_to_email: string }
      */
     public function delegate(Request $request, ApprovalStep $step)
     {
         $data = $request->validate([
-            'delegate_to' => 'required|uuid',
-            'comment'     => 'nullable|string',
+            'delegate_to'       => 'nullable|uuid|required_without:delegate_to_email',
+            'delegate_to_email' => 'nullable|email|required_without:delegate_to',
+            'comment'           => 'nullable|string|max:2000',
         ]);
 
+        /** @var User $user */
         $user = Auth::user();
-        abort_if($step->exceptionRequest->tenant_id !== $user->tenant_id, 403);
+        $this->authorizeStep($user, $step);
 
-        $delegatee = \App\Models\User::findOrFail($data['delegate_to']);
+        // User queries are tenant-scoped by the global TenantScope
+        $delegatee = ! empty($data['delegate_to'])
+            ? User::find($data['delegate_to'])
+            : User::where('email', $data['delegate_to_email'])->first();
 
-        $step->update([
-            'state'        => ApprovalStep::STATE_DELEGATED,
-            'delegated_to' => $delegatee->id,
-            'decided_by'   => $user->id,
-            'decided_at'   => now(),
-            'comment'      => $data['comment'],
-        ]);
+        if (! $delegatee) {
+            return back()->withErrors(['delegate_to' => 'User not found in your organization.']);
+        }
 
-        // Create a new step for the delegatee
-        ApprovalStep::create([
-            'exception_request_id' => $step->exception_request_id,
-            'step_order'           => $step->step_order, // same order
-            'approver_type'        => 'user',
-            'approver_id'          => $delegatee->id,
-            'state'                => ApprovalStep::STATE_PENDING,
-            'timeout_hours'        => $step->timeout_hours,
-            'escalate_to_id'       => $step->escalate_to_id,
-        ]);
-
-        AuditLog::record(
-            tenantId:   $user->tenant_id,
-            entityType: 'approval_step',
-            entityId:   $step->id,
-            action:     'delegated',
-            actorId:    $user->id,
-            newValue:   ['delegated_to' => $delegatee->id, 'delegatee_name' => $delegatee->name],
-        );
+        $this->service->delegate($step, $user, $delegatee, $data['comment'] ?? null);
 
         return back()->with('success', "Step delegated to {$delegatee->name}.");
+    }
+
+    protected function authorizeStep(User $user, ApprovalStep $step): void
+    {
+        // Steps are not tenant-scoped themselves: go through the exception
+        abort_if($step->exceptionRequest()->doesntExist(), 404);
+
+        if ($step->exceptionRequest->requester_id === $user->id) {
+            abort(403, 'Self-approval is prohibited.');
+        }
+
+        if ($step->state !== ApprovalStep::STATE_PENDING) {
+            throw new \App\Exceptions\WorkflowException('This approval step has already been decided.');
+        }
+
+        abort_unless(
+            $this->engine->canDecide($user, $step),
+            403,
+            'You are not the designated approver for this step, or it is not its turn yet.'
+        );
     }
 }

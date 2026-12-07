@@ -9,20 +9,25 @@
       <div class="topbar-actions">
         <!-- Context actions based on state -->
         <button
-          v-if="exception.state === 'draft'"
+          v-if="can.submit"
           @click="submitForApproval"
           class="btn btn-primary"
           :disabled="submitForm.processing"
         >
-          {{ submitForm.processing ? 'Submitting…' : 'Submit for Approval' }}
+          {{ submitForm.processing ? 'Submitting…' : (exception.is_break_glass ? '⚡ Activate Break-Glass' : 'Submit for Approval') }}
         </button>
+        <button
+          v-if="can.requestExtension"
+          @click="showExtensionModal = true"
+          class="btn btn-secondary"
+        >Request Extension</button>
         <button
           v-if="canRevoke"
           @click="showRevokeModal = true"
           class="btn btn-danger"
         >Revoke</button>
         <button
-          v-if="exception.state === 'pending_closure'"
+          v-if="can.close"
           @click="showCloseModal = true"
           class="btn btn-secondary"
         >Close Exception</button>
@@ -52,6 +57,33 @@
             <span>Expires: <strong :class="expiryClass(exception.date_end)">{{ formatDate(exception.date_end) }}</strong></span>
             <span v-if="exception.vendor">Vendor: <strong>{{ exception.vendor.name }}</strong></span>
           </div>
+        </div>
+
+        <!-- Break-glass post-hoc review -->
+        <div class="detail-card" v-if="exception.is_break_glass && exception.approved_at">
+          <h2 class="section-title">
+            Break-Glass Review
+            <span :class="exception.break_glass_reviewed_at ? 'badge-met' : 'badge-unmet'">
+              {{ exception.break_glass_reviewed_at ? 'Reviewed' : 'Pending review (24h SLA)' }}
+            </span>
+          </h2>
+          <p v-if="exception.break_glass_reviewed_at" class="justification-text">
+            Reviewed {{ formatDate(exception.break_glass_reviewed_at) }}.
+            <strong v-if="exception.break_glass_incident_flag">Flagged as a security incident.</strong>
+            <span v-else>No incident flagged.</span>
+          </p>
+          <form v-else-if="can.reviewBreakGlass" @submit.prevent="submitBreakGlassReview">
+            <div class="form-group">
+              <label class="form-label">Review notes <span class="required">*</span></label>
+              <textarea v-model="breakGlassForm.notes" rows="3" class="form-textarea" placeholder="What was done with the emergency access and was it justified?" />
+              <div v-if="breakGlassForm.errors.notes" class="field-error">{{ breakGlassForm.errors.notes }}</div>
+            </div>
+            <label class="form-label"><input type="checkbox" v-model="breakGlassForm.incident" /> Flag as security incident</label>
+            <div class="modal-actions">
+              <button type="submit" class="btn btn-primary" :disabled="breakGlassForm.processing">Record Review</button>
+            </div>
+          </form>
+          <p v-else class="field-hint">Awaiting review by a Security Reviewer.</p>
         </div>
 
         <!-- Justification -->
@@ -85,7 +117,7 @@
         </div>
 
         <!-- Compensating Controls -->
-        <div class="detail-card" v-if="exception.compensating_controls?.length > 0">
+        <div class="detail-card" v-if="exception.compensating_controls?.length > 0 || exception.compensating_controls_required || can.addControl">
           <h2 class="section-title">
             Compensating Controls
             <span :class="exception.compensating_controls_met ? 'badge-met' : 'badge-unmet'">
@@ -100,7 +132,51 @@
               </div>
               <p class="control-desc">{{ ctrl.description }}</p>
               <div v-if="ctrl.verified_at" class="control-verified">
-                ✓ Verified {{ formatDate(ctrl.verified_at) }}
+                ✓ Verified {{ formatDate(ctrl.verified_at) }}<span v-if="ctrl.verified_by"> by {{ ctrl.verified_by.name }}</span>
+              </div>
+              <button
+                v-else-if="can.verifyControls"
+                @click="verifyControl(ctrl)"
+                class="btn btn-xs btn-approve mt-2"
+              >✓ Verify control</button>
+            </div>
+            <p v-if="!exception.compensating_controls?.length" class="field-hint">
+              No compensating controls proposed yet.
+              <strong v-if="exception.compensating_controls_required">At least one is required for this risk level.</strong>
+            </p>
+          </div>
+          <form v-if="can.addControl" @submit.prevent="submitControl" class="mt-3">
+            <div class="control-form-row">
+              <select v-model="controlForm.type" class="form-select sm" required>
+                <option value="" disabled>Control type…</option>
+                <option v-for="t in controlTypes" :key="t" :value="t">{{ t.replace(/_/g, ' ') }}</option>
+              </select>
+              <input v-model="controlForm.description" class="form-input" placeholder="Describe the control (min. 10 characters)" required />
+              <button type="submit" class="btn btn-secondary btn-sm" :disabled="controlForm.processing">Add</button>
+            </div>
+            <div v-if="controlForm.errors.description || controlForm.errors.type" class="field-error">
+              {{ controlForm.errors.description || controlForm.errors.type }}
+            </div>
+          </form>
+        </div>
+
+        <!-- Extensions -->
+        <div class="detail-card" v-if="exception.extension_requests?.length > 0">
+          <h2 class="section-title">Extension Requests</h2>
+          <div class="control-list">
+            <div v-for="ext in exception.extension_requests" :key="ext.id" class="control-item">
+              <div class="control-header">
+                <span>New end date: <strong>{{ formatDate(ext.new_date_end) }}</strong></span>
+                <span :class="controlStatusClass(ext.state === 'approved' ? 'verified' : ext.state === 'pending' ? 'planned' : 'active')">{{ ext.state }}</span>
+              </div>
+              <p class="control-desc">{{ ext.reason }}</p>
+              <p class="field-hint">
+                Requested by {{ ext.requested_by?.name }}
+                <span v-if="ext.is_reapproval_required"> · Extension limit exceeded: Security re-approval required</span>
+              </p>
+              <div v-if="ext.state === 'pending' && can.decideExtension" class="step-actions">
+                <button @click="decideExtension(ext, 'approve')" class="btn btn-xs btn-approve">✓ Approve</button>
+                <button @click="openExtensionReject(ext)" class="btn btn-xs btn-reject">✗ Reject</button>
               </div>
             </div>
           </div>
@@ -110,6 +186,9 @@
         <div class="detail-card">
           <h2 class="section-title">Approval Flow</h2>
           <div class="approval-flow">
+            <p v-if="!exception.approval_steps?.length" class="field-hint">
+              {{ exception.state === 'draft' ? 'Approval steps are generated when the request is submitted.' : 'No approval steps.' }}
+            </p>
             <div
               v-for="step in exception.approval_steps"
               :key="step.id"
@@ -118,7 +197,7 @@
             >
               <div class="step-number">{{ step.step_order }}</div>
               <div class="step-body">
-                <div class="step-approver">{{ step.approver?.name ?? 'Pending assignment' }}</div>
+                <div class="step-approver">{{ step.approver?.name ?? (step.group_id ? 'Any ' + step.group_id.replace(/_/g, ' ') : 'Pending assignment') }}</div>
                 <div class="step-state">{{ formatStepState(step.state) }}</div>
                 <div v-if="step.decided_at" class="step-decided">
                   {{ step.decided_by?.name }} · {{ formatDate(step.decided_at) }}
@@ -230,9 +309,12 @@
       <template #title>→ Delegate Step</template>
       <form @submit.prevent="submitDelegate">
         <div class="form-group">
-          <label class="form-label">Delegate User ID <span class="required">*</span></label>
-          <input v-model="delegateForm.delegate_to" type="text" class="form-input" placeholder="User UUID..." required />
-          <div class="field-hint mt-1">Enter the UUID of the user to delegate to.</div>
+          <label class="form-label">Delegate to <span class="required">*</span></label>
+          <select v-model="delegateForm.delegate_to" class="form-select" required>
+            <option value="" disabled>Select an approver…</option>
+            <option v-for="d in delegates" :key="d.id" :value="d.id">{{ d.name }} ({{ d.role.replace(/_/g, ' ') }})</option>
+          </select>
+          <div v-if="delegateForm.errors.delegate_to" class="field-error">{{ delegateForm.errors.delegate_to }}</div>
         </div>
         <div class="form-group">
           <label class="form-label">Comment <span class="field-hint">(optional)</span></label>
@@ -244,12 +326,52 @@
         </div>
       </form>
     </Modal>
+    <!-- Extension request modal -->
+    <Modal :show="showExtensionModal" @close="showExtensionModal = false">
+      <template #title>Request Extension</template>
+      <form @submit.prevent="submitExtension">
+        <div class="form-group">
+          <label class="form-label">New end date <span class="required">*</span></label>
+          <input v-model="extensionForm.new_date_end" type="date" class="form-input" required />
+          <div v-if="extensionForm.errors.new_date_end" class="field-error">{{ extensionForm.errors.new_date_end }}</div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Reason <span class="required">*</span></label>
+          <textarea v-model="extensionForm.reason" rows="3" class="form-textarea" placeholder="Minimum 20 characters..." />
+          <div v-if="extensionForm.errors.reason" class="field-error">{{ extensionForm.errors.reason }}</div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Risk change justification <span class="field-hint">(optional)</span></label>
+          <textarea v-model="extensionForm.risk_delta_justification" rows="2" class="form-textarea" />
+        </div>
+        <div class="modal-actions">
+          <button type="button" @click="showExtensionModal = false" class="btn btn-ghost">Cancel</button>
+          <button type="submit" class="btn btn-primary" :disabled="extensionForm.processing">Request</button>
+        </div>
+      </form>
+    </Modal>
+
+    <!-- Extension reject modal -->
+    <Modal :show="showExtensionRejectModal" @close="showExtensionRejectModal = false">
+      <template #title>✗ Reject Extension</template>
+      <form @submit.prevent="decideExtension(activeExtension, 'reject')">
+        <div class="form-group">
+          <label class="form-label">Reason <span class="required">*</span></label>
+          <textarea v-model="extensionDecideForm.comment" rows="3" class="form-textarea" required />
+          <div v-if="extensionDecideForm.errors.comment" class="field-error">{{ extensionDecideForm.errors.comment }}</div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" @click="showExtensionRejectModal = false" class="btn btn-ghost">Cancel</button>
+          <button type="submit" class="btn btn-reject" :disabled="extensionDecideForm.processing">✗ Confirm Rejection</button>
+        </div>
+      </form>
+    </Modal>
   </AuthenticatedLayout>
 </template>
 
 <script setup>
 import { ref, computed } from 'vue'
-import { Link, usePage, useForm } from '@inertiajs/vue3'
+import { Link, router, useForm } from '@inertiajs/vue3'
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue'
 import StateBadge   from '@/Components/StateBadge.vue'
 import RiskBadge    from '@/Components/RiskBadge.vue'
@@ -257,11 +379,13 @@ import RiskScoreRow from '@/Components/RiskScoreRow.vue'
 import Modal        from '@/Components/Modal.vue'
 import { formatDate, formatRelative, expiryClass } from '@/utils/dates.js'
 
-const props = defineProps({ exception: { type: Object, required: true } })
-const page  = usePage()
+const props = defineProps({
+  exception:    { type: Object, required: true },
+  can:          { type: Object, default: () => ({}) },
+  delegates:    { type: Array,  default: () => [] },
+  controlTypes: { type: Array,  default: () => [] },
+})
 
-const currentUserId = computed(() => page.props.auth?.user?.id)
-const userRole      = computed(() => page.props.auth?.user?.role)
 
 // ── Submit for Approval ──────────────────────────────────────────────────────
 const submitForm = useForm({})
@@ -333,13 +457,51 @@ const submitDelegate = () => {
 }
 
 // ── Permission checks ────────────────────────────────────────────────────────
-const canRevoke = computed(() => {
-  const revokableStates = ['approved', 'expiring_soon', 'awaiting_approval']
-  return revokableStates.includes(props.exception.state)
-      && ['security_reviewer', 'tenant_admin'].includes(userRole.value)
-})
+const canRevoke = computed(() => !!props.can.revoke)
+const isMyStep  = (step) => (props.can.decideStepIds ?? []).includes(step.id)
 
-const isMyStep = (step) => step.approver_id === currentUserId.value
+// ── Compensating controls ───────────────────────────────────────────────────
+const controlForm = useForm({ type: '', description: '' })
+const submitControl = () => {
+  controlForm.post(route('exceptions.controls.store', props.exception.id), {
+    preserveScroll: true,
+    onSuccess: () => controlForm.reset(),
+  })
+}
+const verifyControl = (ctrl) => {
+  router.post(route('exceptions.controls.verify', [props.exception.id, ctrl.id]), {}, { preserveScroll: true })
+}
+
+// ── Break-glass review ──────────────────────────────────────────────────────
+const breakGlassForm = useForm({ incident: false, notes: '' })
+const submitBreakGlassReview = () => {
+  breakGlassForm.post(route('exceptions.break-glass-review', props.exception.id), { preserveScroll: true })
+}
+
+// ── Extensions ──────────────────────────────────────────────────────────────
+const showExtensionModal = ref(false)
+const extensionForm = useForm({ new_date_end: '', reason: '', risk_delta_justification: '' })
+const submitExtension = () => {
+  extensionForm.post(route('exceptions.extensions.store', props.exception.id), {
+    onSuccess: () => { showExtensionModal.value = false; extensionForm.reset() },
+  })
+}
+const showExtensionRejectModal = ref(false)
+const activeExtension = ref(null)
+const extensionDecideForm = useForm({ decision: '', comment: '' })
+const openExtensionReject = (ext) => {
+  activeExtension.value = ext
+  extensionDecideForm.comment = ''
+  showExtensionRejectModal.value = true
+}
+const decideExtension = (ext, decision) => {
+  extensionDecideForm.decision = decision
+  if (decision === 'approve') extensionDecideForm.comment = ''
+  extensionDecideForm.post(route('exceptions.extensions.decide', [props.exception.id, ext.id]), {
+    preserveScroll: true,
+    onSuccess: () => { showExtensionRejectModal.value = false },
+  })
+}
 
 // ── Formatters ───────────────────────────────────────────────────────────────
 const formatType = (type) => ({
@@ -370,9 +532,9 @@ const formatStepState = (state) => ({
 
 const actionClass = (action) => ({
   'dot-create':   ['created'].includes(action),
-  'dot-approve':  ['approval_decision'].includes(action),
+  'dot-approve':  ['approval_decision', 'control_verified', 'extension_approved', 'break_glass_reviewed'].includes(action),
   'dot-warning':  ['break_glass_activated', 'escalated'].includes(action),
-  'dot-danger':   ['revoked'].includes(action),
+  'dot-danger':   ['revoked', 'extension_rejected'].includes(action),
   'dot-success':  ['closed'].includes(action),
   'dot-default':  true,
 })

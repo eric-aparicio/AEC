@@ -28,6 +28,14 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::post('/{exception}/submit', [ExceptionRequestController::class, 'submit'])->name('submit');
         Route::post('/{exception}/revoke', [ExceptionRequestController::class, 'revoke'])->name('revoke');
         Route::post('/{exception}/close',  [ExceptionRequestController::class, 'close'])->name('close');
+        // Compensating controls
+        Route::post('/{exception}/controls',                  [ExceptionRequestController::class, 'addControl'])->name('controls.store');
+        Route::post('/{exception}/controls/{control}/verify', [ExceptionRequestController::class, 'verifyControl'])->name('controls.verify');
+        // Break-glass post-hoc review
+        Route::post('/{exception}/break-glass-review', [ExceptionRequestController::class, 'reviewBreakGlass'])->name('break-glass-review');
+        // Extensions
+        Route::post('/{exception}/extensions',                       [ExceptionRequestController::class, 'requestExtension'])->name('extensions.store');
+        Route::post('/{exception}/extensions/{extension}/decide',    [ExceptionRequestController::class, 'decideExtension'])->name('extensions.decide');
     });
 
     // Approvals inbox + decisions

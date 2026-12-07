@@ -20,14 +20,14 @@ class DashboardController extends Controller
         }
 
         $stats = [
-            'active'            => ($baseQuery)()->whereIn('state', ['approved', 'expiring_soon'])->count(),
+            'active'            => ($baseQuery)()->whereIn('state', ['approved', 'expiring_soon', 'extension_requested'])->count(),
             'expiring_soon'     => ($baseQuery)()->where('state', 'expiring_soon')->count(),
             'pending_approval'  => ($baseQuery)()->whereIn('state', ['submitted', 'under_review', 'awaiting_approval'])->count(),
             'pending_closure'   => ($baseQuery)()->where('state', 'pending_closure')->count(),
             'critical_active'   => ($baseQuery)()->where('criticality', 'critical')->whereIn('state', ['approved', 'expiring_soon'])->count(),
-            'break_glass_unreviewed' => ExceptionRequest::where('is_break_glass', true)
+            'break_glass_unreviewed' => ($baseQuery)()->where('is_break_glass', true)
+                                                         ->whereNotNull('approved_at')
                                                          ->whereNull('break_glass_reviewed_at')
-                                                         ->whereIn('state', ['approved', 'expiring_soon'])
                                                          ->count(),
         ];
 
@@ -42,8 +42,8 @@ class DashboardController extends Controller
         // Expiring in next 7 days
         $expiring = ($baseQuery)()
             ->with(['requester'])
-            ->whereIn('state', ['approved', 'expiring_soon'])
-            ->where('date_end', '<=', now()->addDays(7))
+            ->whereIn('state', ['approved', 'expiring_soon', 'extension_requested'])
+            ->whereDate('date_end', '<=', today()->addDays(7))
             ->orderBy('date_end', 'asc')
             ->limit(5)
             ->get();
@@ -51,9 +51,8 @@ class DashboardController extends Controller
         // Pending approvals for this user (if they can approve)
         $pendingApprovals = [];
         if ($user->canApprove()) {
-            $pendingApprovals = \App\Models\ApprovalStep::with(['exceptionRequest.requester'])
-                ->where('approver_id', $user->id)
-                ->where('state', 'pending')
+            $pendingApprovals = app(\App\Services\ApprovalEngine::class)->actionableStepsQuery($user)
+                ->with(['exceptionRequest.requester'])
                 ->orderBy('created_at', 'asc')
                 ->limit(5)
                 ->get();

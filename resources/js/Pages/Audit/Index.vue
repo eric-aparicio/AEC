@@ -7,6 +7,12 @@
       </div>
     </template>
 
+    <!-- Hash chain integrity -->
+    <div v-if="chain" class="flash" :class="chain.intact ? 'flash-success' : 'flash-error'" style="margin-bottom:16px">
+      <span v-if="chain.intact">🔒 Hash chain intact · {{ chain.total }} entries verified (SHA-256)</span>
+      <span v-else>⚠ Hash chain broken: {{ chain.corrupted.length }} tampered entr{{ chain.corrupted.length === 1 ? 'y' : 'ies' }} (IDs {{ chain.corrupted.slice(0, 10).join(', ') }})</span>
+    </div>
+
     <!-- Filter bar -->
     <div class="filter-bar">
       <select v-model="filters.entity_type" class="filter-select" @change="applyFilters">
@@ -129,6 +135,7 @@ import { formatRelative } from '@/utils/dates.js'
 const props = defineProps({
   logs:       { type: Array, default: () => [] },
   nextCursor: { type: [Number, String, null], default: null },
+  chain:      { type: Object, default: null },
   filters:    { type: Object, default: () => ({}) },
 })
 
