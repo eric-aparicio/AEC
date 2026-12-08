@@ -18,6 +18,11 @@ class TwoFactorSettingsController extends Controller
     public function enable(Request $request)
     {
         $request->validate(['password' => 'required|current_password']);
+        // Re-enrolling would silently turn off a working second factor (and
+        // skip the organization's requirement checked in disable())
+        if ($request->user()->hasTwoFactor()) {
+            throw new WorkflowException(__('Two-factor sign-in is already on. Turn it off first to set it up again.'));
+        }
 
         $request->user()->forceFill([
             'two_factor_secret'         => Totp::generateSecret(),

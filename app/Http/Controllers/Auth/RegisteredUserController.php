@@ -22,6 +22,8 @@ class RegisteredUserController extends Controller
      */
     public function create(): Response
     {
+        abort_unless(config('aec.registration'), 404);
+
         return Inertia::render('Auth/Register');
     }
 
@@ -32,6 +34,8 @@ class RegisteredUserController extends Controller
      */
     public function store(Request $request): RedirectResponse
     {
+        abort_unless(config('aec.registration'), 404);
+
         $request->validate([
             'name' => 'required|string|max:255',
             'organization' => 'nullable|string|max:255',

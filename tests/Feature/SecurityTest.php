@@ -338,6 +338,100 @@ class SecurityTest extends TestCase
         $this->assertStringNotContainsString('client_secret', json_encode($log->new_value));
     }
 
+    public function test_an_organization_cannot_claim_public_or_foreign_sso_domains(): void
+    {
+        $this->fakeIdentityProvider([]);
+        $payload = fn (string $domains) => ['sso' => [
+            'enabled' => true, 'issuer' => self::ISSUER, 'client_id' => 'aec-client',
+            'client_secret' => 's3cret', 'allowed_domains' => $domains, 'auto_provision' => true,
+        ]];
+
+        // Public mailbox providers
+        $this->actingAs($this->admin)->put(route('admin.organization.security'), $payload('gmail.com'))
+             ->assertSessionHasErrors('sso.allowed_domains');
+
+        // A domain whose people already belong to another organization
+        $other = Tenant::factory()->create();
+        User::factory()->create(['tenant_id' => $other->id, 'email' => 'boss@victim.com']);
+        $this->actingAs($this->admin)->put(route('admin.organization.security'), $payload('victim.com'))
+             ->assertSessionHasErrors('sso.allowed_domains');
+
+        // A domain another organization already lists
+        $other->update(['settings' => ['sso' => ['allowed_domains' => ['claimed.com']]]]);
+        $this->actingAs($this->admin)->put(route('admin.organization.security'), $payload('claimed.com'))
+             ->assertSessionHasErrors('sso.allowed_domains');
+
+        $this->assertArrayNotHasKey('sso', $this->tenant->fresh()->settings ?? []);
+
+        // Its own, unused domain is fine
+        $this->actingAs($this->admin)->put(route('admin.organization.security'), $payload('acme-own.com'))
+             ->assertSessionHas('success');
+    }
+
+    public function test_sso_cannot_clone_accounts_of_other_organizations_or_sign_in_platform_admins(): void
+    {
+        // An organization's IdP asserts the address of someone in another organization
+        $other = Tenant::factory()->create();
+        User::factory()->create(['tenant_id' => $other->id, 'email' => 'boss@victim.com']);
+        $this->configureSso(['auto_provision' => true, 'allowed_domains' => ['acme.com', 'victim.com']]);
+        $this->fakeIdentityProvider(['sub' => 'evil', 'email' => 'boss@victim.com']);
+        $state = $this->startSso('nuevo@acme.com');
+        $this->get(route('sso.callback', ['code' => 'abc', 'state' => $state]))->assertSessionHasErrors('email');
+        $this->assertGuest();
+        $this->assertSame(1, User::withoutGlobalScopes()->where('email', 'boss@victim.com')->count());
+
+        // ...or the address of a platform administrator
+        $this->user->forceFill(['role' => 'platform_admin'])->save();
+        $this->fakeIdentityProvider([]);
+        $state = $this->startSso();
+        $this->get(route('sso.callback', ['code' => 'abc', 'state' => $state]))->assertSessionHasErrors('email');
+        $this->assertGuest();
+
+        // "false" as a string is not a verified address
+        $this->user->forceFill(['role' => 'manager'])->save();
+        $this->fakeIdentityProvider(['email_verified' => 'false']);
+        $state = $this->startSso();
+        $this->get(route('sso.callback', ['code' => 'abc', 'state' => $state]))->assertSessionHasErrors('email');
+        $this->assertGuest();
+    }
+
+    public function test_sso_handles_hostile_or_unreachable_providers(): void
+    {
+        $this->configureSso();
+
+        // Endpoints that would run script in the browser or reach internal hosts
+        \Illuminate\Support\Facades\Cache::flush();
+        Http::fake([self::ISSUER . '/*' => Http::response([
+            'issuer' => self::ISSUER, 'authorization_endpoint' => 'javascript:alert(1)//',
+            'token_endpoint' => 'http://169.254.169.254/latest', 'jwks_uri' => 'https://127.0.0.1/keys',
+        ])]);
+        $response = $this->post(route('sso.start'), ['email' => 'ana@acme.com'], ['X-Inertia' => 'true']);
+        $response->assertSessionHasErrors('email');
+        $this->assertNull($response->headers->get('X-Inertia-Location'));
+
+        // Network failure is a validation error, not a crash
+        \Illuminate\Support\Facades\Cache::flush();
+        Http::swap(new \Illuminate\Http\Client\Factory());
+        Http::fake(fn () => throw new \Illuminate\Http\Client\ConnectionException('unreachable'));
+        $this->post(route('sso.start'), ['email' => 'ana@acme.com'])->assertSessionHasErrors('email');
+
+        // Malformed callback parameters
+        $this->fakeIdentityProvider([]);
+        $this->startSso();
+        $this->get('/sso/callback?code=abc&state[]=x')->assertRedirect(route('login'));
+        $this->assertGuest();
+    }
+
+    public function test_turning_two_factor_on_again_does_not_reset_a_working_one(): void
+    {
+        $secret = Totp::generateSecret();
+        $this->user->forceFill(['two_factor_secret' => $secret, 'two_factor_confirmed_at' => now(), 'two_factor_recovery_codes' => ['aaaaa-bbbbb']])->save();
+
+        $this->actingAs($this->user)->post(route('two-factor.enable'), ['password' => 'password'])->assertSessionHas('error');
+        $this->assertTrue($this->user->fresh()->hasTwoFactor());
+        $this->assertSame($secret, $this->user->fresh()->two_factor_secret);
+    }
+
     // -----------------------------------------------------------------------
     // Language
     // -----------------------------------------------------------------------

@@ -92,6 +92,8 @@ AEC is built as a **Majestic Monolith** using the following stack:
    ```
 
 ### Production notes
+> Step-by-step production guide (server, HTTPS, e-mail, SSO with Entra/Google, backups), in Spanish: [docs/DESPLIEGUE.md](docs/DESPLIEGUE.md). HTTPS override: `docker-compose.prod.yml`; backups: `deploy/backup.sh` / `deploy/restore.sh`.
+
 - **Scheduler:** the watchdog runs hourly and the retention job daily at 03:00 through Laravel's scheduler. Add this cron entry on the server:
   ```
   * * * * * cd /path/to/aec && php artisan schedule:run >> /dev/null 2>&1

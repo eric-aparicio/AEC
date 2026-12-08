@@ -80,6 +80,13 @@ jobs:
           sed -i "s|^APP_KEY=.*|APP_KEY=base64:$(openssl rand -base64 32)|" .env
           sed -i "s|^APP_URL=.*|APP_URL=http://localhost:8080|" .env
 
+      - name: Validate the production override and deploy scripts
+        run: |
+          APP_DOMAIN=aec.example.com ACME_EMAIL=ci@example.com \
+            docker compose -f docker-compose.yml -f docker-compose.prod.yml config --quiet
+          sh -n deploy/backup.sh
+          sh -n deploy/restore.sh
+
       - name: Build and start the stack
         run: docker compose up -d --build --wait --wait-timeout 300
 

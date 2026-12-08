@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\ApprovalRule;
 use App\Models\AuditLog;
 use App\Models\ExceptionRequest;
+use App\Models\Tenant;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -23,6 +24,11 @@ use Inertia\Inertia;
  */
 class OrganizationController extends Controller
 {
+    const PUBLIC_MAIL_DOMAINS = [
+        'gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'hotmail.es', 'live.com', 'msn.com',
+        'yahoo.com', 'yahoo.es', 'icloud.com', 'me.com', 'aol.com', 'proton.me', 'protonmail.com', 'gmx.com', 'gmx.es',
+    ];
+
     const EDITABLE = ['name', 'locale', 'timezone', 'max_extensions_default', 'periodic_review_days', 'data_retention_years'];
 
     public function edit()
@@ -111,6 +117,11 @@ class OrganizationController extends Controller
             if (! preg_match('/^[a-z0-9-]+(\.[a-z0-9-]+)+$/', $domain)) {
                 throw ValidationException::withMessages(['sso.allowed_domains' => __('":domain" is not a valid domain.', ['domain' => $domain])]);
             }
+            // Domains route new users to an organization: never one that is
+            // public or that already belongs to another organization.
+            if (in_array($domain, self::PUBLIC_MAIL_DOMAINS, true) || $this->domainBelongsElsewhere($domain, $tenant->id)) {
+                throw ValidationException::withMessages(['sso.allowed_domains' => __('The domain ":domain" cannot be used by this organization.', ['domain' => $domain])]);
+            }
         }
 
         $sso = [
@@ -154,6 +165,17 @@ class OrganizationController extends Controller
     }
 
     /** Security settings without the client secret, for the audit log */
+    protected function domainBelongsElsewhere(string $domain, string $tenantId): bool
+    {
+        $usedByUsers = User::withoutGlobalScopes()
+            ->where('tenant_id', '!=', $tenantId)
+            ->whereRaw('LOWER(email) LIKE ?', ['%@' . $domain])
+            ->exists();
+
+        return $usedByUsers || Tenant::whereKeyNot($tenantId)->whereNotNull('settings')->get()
+            ->contains(fn (Tenant $t) => in_array($domain, $t->settings['sso']['allowed_domains'] ?? [], true));
+    }
+
     protected function publicSecurity(array $settings): array
     {
         $sso = $settings['sso'] ?? [];

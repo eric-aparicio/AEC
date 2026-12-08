@@ -1,0 +1,26 @@
+# HTTPS in front of AEC. Caddy obtains and renews the Let's Encrypt
+# certificate on its own; ports 80 and 443 must reach the server and the
+# domain's DNS A/AAAA record must point to it.
+{
+	email {$ACME_EMAIL}
+}
+
+{$APP_DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
+	# Evidence uploads are limited to 10 MB in the app
+	request_body {
+		max_size 12MB
+	}
+
+	reverse_proxy app:80
+}

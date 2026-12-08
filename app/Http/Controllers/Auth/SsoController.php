@@ -76,15 +76,17 @@ class SsoController extends Controller
     public function callback(Request $request)
     {
         $pending = $request->session()->pull('sso');
+        // Query values may arrive as arrays (?state[]=x): treat them as missing
+        $query = fn (string $key) => is_string($v = $request->query($key)) ? $v : '';
 
         try {
             if (! $pending || $pending['expires'] < now()->timestamp
-                || ! hash_equals($pending['state'], (string) $request->query('state'))) {
+                || ! hash_equals($pending['state'], $query('state'))) {
                 throw new \RuntimeException(__('The sign-in request expired or is invalid. Please try again.'));
             }
             if ($request->filled('error')) {
                 throw new \RuntimeException(__('The identity provider refused the sign-in: :error', [
-                    'error' => Str::limit((string) ($request->query('error_description') ?: $request->query('error')), 200),
+                    'error' => Str::limit($query('error_description') ?: $query('error'), 200),
                 ]));
             }
 
@@ -94,7 +96,7 @@ class SsoController extends Controller
                 throw new \RuntimeException(__('Single sign-on is disabled for your organization.'));
             }
 
-            $claims = $this->exchangeCode($sso, (string) $request->query('code'), $pending);
+            $claims = $this->exchangeCode($sso, $query('code'), $pending);
             $user   = $this->resolveUser($tenant, $sso, $claims);
         } catch (\RuntimeException $e) {
             return redirect()->route('login')->withErrors(['email' => $e->getMessage()]);
@@ -113,14 +115,18 @@ class SsoController extends Controller
     {
         $discovery = self::discovery($sso['issuer']);
 
-        $response = Http::asForm()->acceptJson()->timeout(10)->post($discovery['token_endpoint'], [
-            'grant_type'    => 'authorization_code',
-            'code'          => $code,
-            'redirect_uri'  => route('sso.callback'),
-            'client_id'     => $sso['client_id'],
-            'client_secret' => isset($sso['client_secret']) ? Crypt::decryptString($sso['client_secret']) : null,
-            'code_verifier' => $pending['verifier'],
-        ]);
+        try {
+            $response = Http::asForm()->acceptJson()->timeout(10)->post($discovery['token_endpoint'], [
+                'grant_type'    => 'authorization_code',
+                'code'          => $code,
+                'redirect_uri'  => route('sso.callback'),
+                'client_id'     => $sso['client_id'],
+                'client_secret' => isset($sso['client_secret']) ? Crypt::decryptString($sso['client_secret']) : null,
+                'code_verifier' => $pending['verifier'],
+            ]);
+        } catch (\Illuminate\Http\Client\ConnectionException|\Illuminate\Contracts\Encryption\DecryptException) {
+            throw new \RuntimeException(__('Could not reach the identity provider.'));
+        }
 
         $idToken = $response->json('id_token');
         if (! $response->successful() || ! $idToken) {
@@ -149,10 +155,14 @@ class SsoController extends Controller
 
     protected function resolveUser(Tenant $tenant, array $sso, array $claims): User
     {
-        $email = Str::lower((string) ($claims['email'] ?? $claims['preferred_username'] ?? $claims['upn'] ?? ''));
-        $sub   = (string) ($claims['sub'] ?? '');
+        $email    = $claims['email'] ?? $claims['preferred_username'] ?? $claims['upn'] ?? '';
+        $email    = is_string($email) ? Str::lower($email) : '';
+        $sub      = is_scalar($claims['sub'] ?? null) ? (string) $claims['sub'] : '';
+        // Some providers send the flag as a string
+        $verified = $claims['email_verified'] ?? true;
+        $verified = is_string($verified) ? filter_var($verified, FILTER_VALIDATE_BOOLEAN) : (bool) $verified;
 
-        if (! $sub || ! filter_var($email, FILTER_VALIDATE_EMAIL) || ($claims['email_verified'] ?? true) === false) {
+        if (! $sub || ! filter_var($email, FILTER_VALIDATE_EMAIL) || ! $verified) {
             throw new \RuntimeException(__('Your identity provider did not share a verified e-mail address.'));
         }
 
@@ -161,6 +171,11 @@ class SsoController extends Controller
               ?? (clone $users)->whereRaw('LOWER(email) = ?', [$email])->first();
 
         if ($user) {
+            // Platform administrators span all organizations: an organization's
+            // identity provider must never be able to sign one in
+            if ($user->isPlatformAdmin()) {
+                throw new \RuntimeException(__('This account cannot use single sign-on.'));
+            }
             if (! $user->is_active) {
                 throw new \RuntimeException(__('Your account has been deactivated.'));
             }
@@ -176,6 +191,11 @@ class SsoController extends Controller
         $domain = Str::after($email, '@');
         if (! ($sso['auto_provision'] ?? false) || ! in_array($domain, $sso['allowed_domains'] ?? [], true)) {
             throw new \RuntimeException(__('You do not have an account in this organization. Ask your administrator to invite you.'));
+        }
+        // E-mail addresses are unique across organizations (as in sign-up and
+        // user administration): another organization's IdP cannot clone one
+        if (User::withoutGlobalScopes()->whereRaw('LOWER(email) = ?', [$email])->exists()) {
+            throw new \RuntimeException(__('This e-mail address already belongs to another account.'));
         }
         if ($tenant->max_users && (clone $users)->where('is_active', true)->count() >= $tenant->max_users) {
             throw new \RuntimeException(__('Your organization has reached its user limit.'));
@@ -225,7 +245,11 @@ class SsoController extends Controller
         $url = rtrim($issuer, '/') . '/.well-known/openid-configuration';
 
         $config = Cache::remember('sso-discovery:' . md5($url), 3600, function () use ($url) {
-            $response = Http::timeout(10)->acceptJson()->get($url);
+            try {
+                $response = Http::timeout(10)->acceptJson()->get($url);
+            } catch (\Illuminate\Http\Client\ConnectionException) {
+                throw new \RuntimeException(__('Could not reach the identity provider.'));
+            }
             if (! $response->successful()) {
                 throw new \RuntimeException(__('Could not reach the identity provider.'));
             }
@@ -234,12 +258,29 @@ class SsoController extends Controller
         });
 
         foreach (['issuer', 'authorization_endpoint', 'token_endpoint', 'jwks_uri'] as $key) {
-            if (empty($config[$key])) {
+            // The endpoints are fetched by the server (token, keys) or sent to the
+            // browser (authorization): only public https URLs, never javascript:
+            // or internal addresses
+            if (empty($config[$key]) || ! is_string($config[$key])
+                || ($key !== 'issuer' && ! self::isPublicHttpsUrl($config[$key]))) {
                 Cache::forget('sso-discovery:' . md5($url));
                 throw new \RuntimeException(__('The identity provider configuration is incomplete.'));
             }
         }
 
         return $config;
+    }
+
+    protected static function isPublicHttpsUrl(string $url): bool
+    {
+        $parts = parse_url($url);
+        $host  = strtolower(trim($parts['host'] ?? '', '[]'));
+        if (($parts['scheme'] ?? null) !== 'https' || $host === '' || $host === 'localhost' || str_ends_with($host, '.localhost')) {
+            return false;
+        }
+
+        // IP literals must be public (host names are left to network egress rules)
+        return ! filter_var($host, FILTER_VALIDATE_IP)
+            || (bool) filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE);
     }
 }

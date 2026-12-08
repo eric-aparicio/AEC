@@ -661,6 +661,35 @@ class ExceptionWorkflowTest extends TestCase
         $this->assertSame('SMTP down', $log->fresh()->error_message);
     }
 
+    public function test_queued_mail_is_delivered_by_the_worker_in_the_recipient_language(): void
+    {
+        config(['queue.default' => 'database']);
+        $this->requester->update(['locale' => 'es']);
+        $exception = $this->createAs($this->requester);
+        Auth::logout();
+
+        $this->actingAs($this->security)->post(route('exceptions.revoke', $exception), ['reason' => 'Access no longer justified by the project'])
+             ->assertSessionHasNoErrors();
+        Auth::logout();
+
+        $log = NotificationLog::allTenants()->where('recipient_id', $this->requester->id)->where('event_type', 'revoked')->firstOrFail();
+        $this->assertSame('queued', $log->status);
+
+        // A worker has no signed-in user: models are restored and rendered there
+        $this->app->setLocale('en');
+        $this->artisan('queue:work', ['--stop-when-empty' => true])->assertExitCode(0);
+
+        $this->assertSame('sent', $log->fresh()->status);
+        $sent = collect(app('mailer')->getSymfonyTransport()->messages())
+            ->first(fn ($m) => $m->getEnvelope()->getRecipients()[0]->getAddress() === $this->requester->email
+                && str_contains($m->getOriginalMessage()->getSubject(), 'revocada'));
+        $this->assertNotNull($sent, 'Spanish revocation e-mail not delivered');
+        $body = quoted_printable_decode($sent->getOriginalMessage()->getHtmlBody());
+        $this->assertStringContainsString('Motivo: Access no longer justified', $body);
+        $this->assertStringContainsString('copia y pega la siguiente URL', $body);
+        $this->assertStringNotContainsString('trouble clicking', $body);
+    }
+
     public function test_notification_mail_renders_with_a_link_to_the_exception(): void
     {
         $exception = $this->createAs($this->requester);
