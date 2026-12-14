@@ -51,6 +51,22 @@ AEC is built as a **Majestic Monolith** using the following stack:
 
 ---
 
+## 📸 Screenshots
+
+![AEC walkthrough](docs/screenshots/demo.gif)
+
+| | |
+|---|---|
+| ![Requester dashboard](docs/screenshots/01-dashboard-requester.png) Requester dashboard | ![Exceptions list](docs/screenshots/02-exceptions-list.png) Exceptions list |
+| ![Request wizard](docs/screenshots/03-request-wizard.png) Request wizard with live risk score | ![Exception detail](docs/screenshots/04-exception-detail.png) Exception detail: risk breakdown and compensating controls |
+| ![Security dashboard](docs/screenshots/05-dashboard-security.png) Security reviewer work queue | ![Approvals](docs/screenshots/06-approvals.png) Approvals inbox |
+| ![Auditor dashboard](docs/screenshots/07-dashboard-auditor.png) Auditor view with audit-chain check | ![Audit log](docs/screenshots/08-audit-log.png) Immutable audit log |
+| ![Approval rules](docs/screenshots/09-approval-rules.png) Approval rules (tenant admin) | ![Mobile](docs/screenshots/10-mobile.png) Mobile layout |
+
+*Screenshots taken from a local install with the demo seeder (`php artisan migrate:fresh --seed`); the interface is shown in Spanish, one of its two languages.*
+
+---
+
 ## 🛠 Local Setup Instructions
 
 1. **Clone the repository and install dependencies:**
